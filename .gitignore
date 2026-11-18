@@ -19,6 +19,7 @@ env/
 # Logs & data
 logs/*.log
 logs/*.jsonl
+logs/*.csv
 data/cache/
 *.db
 *.sqlite
