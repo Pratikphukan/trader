@@ -41,6 +41,91 @@ cp .env.example .env
 
 ## Usage
 
+### Track the US market (read-only)
+
+The US tracker is separate from the Groww/NSE broker and engine. It never reads
+Groww credentials and has no order-placement path. It uses Massive's broad US
+equities reference catalog and grouped end-of-day bars. **Massive's universe is
+not verified to match every security available on Groww**, so the Sheet marks
+Groww membership as unknown instead of claiming exact Groww coverage. Groww's
+[documented trading API](https://groww.in/trade-api/docs) describes market data
+and trading for Indian exchanges; it does not provide the US catalog needed to
+certify exact Groww membership. Massive documents its [US ticker
+reference](https://massive.com/docs/rest/stocks/tickers/all-tickers) and
+[grouped daily bars](https://massive.com/docs/rest/stocks/aggregates/daily-market-summary).
+
+```bash
+# Put MASSIVE_API_KEY=... in .env (or export it in your shell)
+python -m trader.us_tracker refresh
+python -m trader.us_tracker search apple --sort-by close --descending
+python -m trader.us_tracker export --csv data/us_tracker/latest.csv
+```
+
+The refresh stores catalog metadata and daily snapshots in
+`data/us_tracker/tracker.sqlite3`. A snapshot includes explicit unavailable rows
+when a symbol has no bar. `refresh --sheets` also replaces the private `US Stock
+Tracker` worksheet. CSV export supports `--query`, `--sort-by`, and
+`--descending`.
+
+#### Google Sheets and GitHub Actions setup
+
+The scheduled workflow follows MFHelper's OAuth + `gspread` pattern. Create a
+private Google Sheet, then authorize the Google account that owns or can edit it:
+
+1. Put a Google OAuth **Desktop app** client JSON at `config/credentials.json`.
+2. Run `python -m trader.us_tracker authorize-sheets` once and complete Google's
+   consent screen. This writes `data/us_tracker/token.json` locally.
+   For a local Sheets publish, also set `US_STOCKS_SPREADSHEET_ID` in `.env`.
+3. In the `trader` GitHub repository, add these Actions secrets:
+   `MASSIVE_API_KEY`, `GCP_CREDENTIALS_JSON`, `GCP_TOKEN_JSON`, and
+   `US_STOCKS_SPREADSHEET_ID`. Encode the two OAuth JSON files as Base64, as in
+   MFHelper's setup. `US_STOCKS_WORKSHEET` is an optional repository variable;
+   it defaults to `US Stock Tracker`.
+4. Run **Actions → US stocks daily snapshot → Run workflow** once. The workflow
+   updates the Sheet and caches the SQLite database. It never publishes a
+   website or commits market data to Git.
+
+The schedule refreshes the catalog and prices daily at 05:30 UTC Tuesday–Saturday, after midnight in New York in both
+standard and daylight time, so the previous US session's EOD bar is available.
+Massive's free Stocks Basic plan is documented with end-of-day data and a
+5-request/minute limit; initial catalog pagination can take a few minutes.
+Check [Massive's plan details](https://massive.com/pricing) before relying on
+the provider, since access and terms can change.
+
+The workflow keeps the latest full snapshot in Sheets. SQLite retains a rolling
+180 calendar days and is stored in GitHub Actions cache to avoid public commits;
+cache retention is managed by GitHub and should not be treated as permanent
+archival storage.
+
+#### Build a US watchlist
+
+`scripts/build_us_watchlist.py` mirrors the Indian watchlist screen: it applies an
+average daily dollar-volume floor, then ranks the survivors by trailing price
+momentum. It also reports annualized historical volatility. It does not predict
+returns or place orders.
+
+The exact Groww US catalog still has no documented public export in this
+project. For a Groww-filtered screen, provide a CSV at
+`data/us_tracker/groww_us_symbols.csv` with a `symbol` column. The CSV should
+come from a Groww-verified list. If you do not have one, opt into the broad
+Massive universe explicitly; the output will say Groww membership is unverified.
+
+```bash
+# Broad US market screen; Groww membership is not verified
+python -m scripts.build_us_watchlist --allow-unverified --backfill-history
+
+# Or filter against a Groww-verified CSV
+python -m scripts.build_us_watchlist \
+  --groww-symbols data/us_tracker/groww_us_symbols.csv \
+  --backfill-history --top 20
+```
+
+The one-time history backfill fetches grouped bars by session date. On Massive's
+free plan it can take around 20 minutes for a 90-bar screen because requests are
+throttled. Later screens reuse the stored 180-day SQLite history. The full ranked
+results are saved to `logs/us_watchlist_screen.csv`; the top symbols are printed
+as a paste-ready tuple for review.
+
 ### 1. Backtest a strategy on history
 
 ```bash

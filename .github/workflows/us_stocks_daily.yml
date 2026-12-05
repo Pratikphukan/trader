@@ -1,0 +1,70 @@
+name: US stocks daily snapshot
+
+on:
+  schedule:
+    # 05:30 UTC is after midnight in New York in both standard and daylight time.
+    # It runs Tue-Sat UTC to capture the prior US trading session.
+    - cron: '30 5 * * TUE-SAT'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: us-stocks-daily
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Restore tracker database
+        uses: actions/cache/restore@v4
+        with:
+          path: data/us_tracker/tracker.sqlite3
+          key: us-stocks-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            us-stocks-state-
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Restore private provider and Sheets credentials
+        env:
+          GCP_CREDENTIALS_BASE64: ${{ secrets.GCP_CREDENTIALS_JSON }}
+          GCP_TOKEN_BASE64: ${{ secrets.GCP_TOKEN_JSON }}
+        run: |
+          set -euo pipefail
+          test -n "$GCP_CREDENTIALS_BASE64"
+          test -n "$GCP_TOKEN_BASE64"
+          mkdir -p config data/us_tracker
+          printf '%s' "$GCP_CREDENTIALS_BASE64" | base64 --decode > config/credentials.json
+          printf '%s' "$GCP_TOKEN_BASE64" | base64 --decode > data/us_tracker/token.json
+
+      - name: Refresh US EOD data and private Google Sheet
+        env:
+          MASSIVE_API_KEY: ${{ secrets.MASSIVE_API_KEY }}
+          MASSIVE_MIN_REQUEST_INTERVAL: '12'
+          US_STOCKS_SPREADSHEET_ID: ${{ secrets.US_STOCKS_SPREADSHEET_ID }}
+          US_STOCKS_WORKSHEET: ${{ vars.US_STOCKS_WORKSHEET }}
+        run: python -m trader.us_tracker refresh --sheets
+
+      - name: Save tracker database
+        if: success()
+        uses: actions/cache/save@v4
+        with:
+          path: data/us_tracker/tracker.sqlite3
+          key: us-stocks-state-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Remove temporary credentials
+        if: always()
+        run: rm -f config/credentials.json data/us_tracker/token.json

@@ -3,6 +3,8 @@
 *.pem
 *.key
 credentials/
+config/credentials.json
+data/us_tracker/
 
 # Python
 __pycache__/
