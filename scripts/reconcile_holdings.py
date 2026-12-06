@@ -91,7 +91,10 @@ def parse_inr(value: Any) -> float:
 
 
 def _field(row: dict[str, Any], name: str) -> Any:
-    normalized = {str(key).replace(" ", "").replace("-", "").lower(): value for key, value in row.items()}
+    normalized = {
+        str(key).replace(" ", "").replace("-", "").replace("_", "").lower(): value
+        for key, value in row.items()
+    }
     for alias in _FIELD_ALIASES[name]:
         key = alias.replace("_", "").lower()
         if key in normalized:
@@ -119,18 +122,22 @@ def _extract_holdings(payload: Any) -> list[dict[str, Any]]:
     raise ValueError("could not find a holdings list; expected a 'holdings' array")
 
 
+def _quantity_from_row(row: dict[str, Any], source: str) -> float:
+    raw_quantity = _field(row, "quantity")
+    if raw_quantity is None:
+        raise ValueError(f"{source} row is missing quantity")
+    quantity = parse_inr(raw_quantity)
+    if quantity < 0:
+        raise ValueError(f"{source} quantity cannot be negative")
+    return quantity
+
+
 def _holding_from_row(row: dict[str, Any], source: str) -> Holding:
     raw_symbol = _field(row, "symbol")
     if not isinstance(raw_symbol, str) or not raw_symbol.strip():
         raise ValueError(f"{source} row is missing a symbol")
     symbol = raw_symbol.strip().upper()
-
-    raw_quantity = _field(row, "quantity")
-    if raw_quantity is None:
-        raise ValueError(f"{source} row for {symbol} is missing quantity")
-    quantity = parse_inr(raw_quantity)
-    if quantity < 0:
-        raise ValueError(f"{source} quantity for {symbol} cannot be negative")
+    quantity = _quantity_from_row(row, source)
 
     raw_average = _field(row, "average_price")
     average_price = parse_inr(raw_average) if raw_average is not None else None
@@ -169,7 +176,16 @@ def load_snapshot(path: str | Path) -> list[Holding]:
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError(f"cannot read snapshot {snapshot_path}: {exc}") from exc
     rows = _extract_holdings(payload)
-    return _aggregate([_holding_from_row(row, "snapshot") for row in rows])
+    holdings = []
+    for index, row in enumerate(rows):
+        try:
+            quantity = _quantity_from_row(row, "snapshot")
+            if quantity == 0:
+                continue
+            holdings.append(_holding_from_row(row, "snapshot"))
+        except ValueError as exc:
+            raise ValueError(f"invalid snapshot holding at index {index}: {exc}") from exc
+    return _aggregate(holdings)
 
 
 def load_bot_positions(path: str | Path) -> tuple[list[Holding] | None, str | None]:
@@ -186,11 +202,17 @@ def load_bot_positions(path: str | Path) -> tuple[list[Holding] | None, str | No
     broker = state.get("broker")
     if not isinstance(broker, dict) or not isinstance(broker.get("positions"), list):
         raise ValueError("bot state is missing broker.positions")
-    positions = [
-        _holding_from_row(row, "bot state")
-        for row in broker["positions"]
-        if isinstance(row, dict) and float(row.get("quantity", 0)) > 0
-    ]
+    positions = []
+    for index, row in enumerate(broker["positions"]):
+        if not isinstance(row, dict):
+            continue
+        try:
+            quantity = _quantity_from_row(row, "bot state")
+            if quantity == 0:
+                continue
+            positions.append(_holding_from_row(row, "bot state"))
+        except ValueError as exc:
+            raise ValueError(f"invalid bot state position at index {index}: {exc}") from exc
     return _aggregate(positions), state.get("mode")
 
 

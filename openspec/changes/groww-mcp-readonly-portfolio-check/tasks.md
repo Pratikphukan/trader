@@ -12,7 +12,8 @@
 - [x] 2.3 Implement symbol and quantity reconciliation categories
 - [x] 2.4 Implement account-level reference warnings for per-position capital and position count
 - [x] 2.5 Implement CLI report with optional state input and distinct exit codes for findings and invalid input
-- [ ] 2.6 Add and run unit tests, including confirmation that the state file is not modified
+- [x] 2.6 Add regression tests for zero-quantity snapshot holdings and malformed bot-state quantities
+- [ ] 2.7 Run the reconciliation tests and confirm the state file is not modified
 
 ## 3. Docs and integration check
 
