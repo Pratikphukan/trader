@@ -2,12 +2,12 @@
 
 ## Why
 
-The Groww MCP server is now connected to Cursor. It can read real holdings and
-P&L, but it can also place real orders. Those orders would skip the bot's
-hard risk limits in `config/settings.py` (max capital per position, max
-concurrent positions, daily loss kill-switch, max daily orders). Note: `STATUS.md`
-quotes different numbers than the code today; the code is the source of truth. We want the useful part (read-only portfolio
-checks) and none of the risk.
+The Groww MCP server can expose real holdings and order tools, but the current
+OAuth setup fails issuer validation before sign-in completes. If connected,
+orders placed through MCP would bypass the bot's hard risk limits in
+`config/settings.py`. The project needs a portfolio reconciliation workflow
+and clear best-effort guidance against using MCP order tools. The guidance is
+not a technical access control.
 
 Today there is also no way to compare the real Groww account with what the bot
 believes. `trader/persistence.py` says the real account is the source of truth
@@ -15,9 +15,9 @@ in live mode, but live reconcile-on-boot is "not yet built".
 
 ## What Changes
 
-- Add a project rule that tells the AI agent to use the Groww MCP in
-  **read-only mode** in this repo (holdings, positions, charts, market data).
-  Order tools (place, modify, cancel) must not be called from chat.
+- Add project guidance that tells the AI agent to use Groww MCP only for
+  read operations. This is best-effort prompt guidance; it cannot disable
+  write-capable tools exposed by the hosted MCP.
 - Add a small script, `scripts/reconcile_holdings.py`, that compares a holdings
   snapshot (JSON copied from the MCP result) with the bot's saved state file
   and the risk limits, then prints the differences.
@@ -39,7 +39,7 @@ No change to the engine, brokers, strategies or risk manager.
 ## Impact
 
 - New: `.cursor/rules/groww-mcp-readonly.mdc`, `scripts/reconcile_holdings.py`,
-  `tests/test_reconcile_holdings.py`, README section.
+  README section, and Codex project guidance.
 - Reads (does not change): `logs/state_<mode>_<strategy>.json`,
   `config/settings.py` risk limits.
 - No new dependencies. The MCP is not called from Python; the snapshot is passed

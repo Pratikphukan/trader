@@ -68,17 +68,53 @@ python -m trader.engine --strategy sma --confirm-live
 
 The `--confirm-live` flag is a deliberate friction step. Without it, the engine refuses to place real orders.
 
-## Default risk limits (configured for ~₹25,000 capital)
+## Default risk limits
 
-| Limit | Value | Why |
-|---|---|---|
-| Max capital per position | ₹2,500 | ~10% of capital |
-| Max concurrent positions | 3 | Diversification floor |
-| Max daily loss | ₹500 | ~2% kill-switch |
-| Max daily orders | 20 | Catches runaway loops |
-| Allowed order types | LIMIT only | No accidental market orders |
+| Limit | Value |
+|---|---:|
+| Max capital per position | ₹5,000 |
+| Max concurrent positions | 10 |
+| Max daily loss | ₹1,000 |
+| Max daily orders | 20 |
+| Allowed order types | LIMIT only |
 
-Edit `config/settings.py` to change these. They are enforced by `trader/risk/manager.py` before every order — the broker layer never sees a non-compliant order.
+These values come from `config/settings.py`. The risk manager enforces them before it sends an order.
+
+## Check your Groww portfolio against bot state
+
+The Groww MCP OAuth connection currently fails with an issuer metadata mismatch
+(expected `https://api.groww.in/`, received `https://groww.in`). Until Groww
+fixes that, you cannot fetch a snapshot through this connection.
+
+When the MCP is available, use a prompt such as:
+
+> Read my equity holdings using Groww read tools only. Return a JSON array with
+> each holding's symbol, quantity, and average price (or invested value). Do
+> not place or change any orders.
+
+Save only that array to `logs/groww_holdings_snapshot.json`; the file is
+ignored by Git because it contains private account data. Do not copy
+credentials or access tokens into the snapshot.
+
+Then compare it with the bot's saved state:
+
+```bash
+python -m scripts.reconcile_holdings \
+  --snapshot logs/groww_holdings_snapshot.json \
+  --state logs/state_paper_<strategy>.json
+```
+
+Omit `--state` to report only on the Groww snapshot. The comparison is
+informational: paper holdings normally differ from real account holdings, and
+the position-size/count checks apply the bot's limits to the whole Groww
+account. Those account-level warnings do not establish that a bot order broke a
+limit.
+
+The repository's Cursor rule and `AGENTS.md` tell the agent not to use Groww
+MCP order tools. They are best-effort instructions, not technical controls:
+the hosted MCP may still expose order tools. A hard read-only boundary needs a
+read-only tool allowlist or proxy. Never send orders through MCP based on this
+report.
 
 ## Important warnings
 

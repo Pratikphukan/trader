@@ -20,6 +20,7 @@ env/
 logs/*.log
 logs/*.jsonl
 logs/*.csv
+logs/groww_holdings_snapshot.json
 data/cache/
 *.db
 *.sqlite
