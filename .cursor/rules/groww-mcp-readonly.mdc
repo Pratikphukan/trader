@@ -1,0 +1,8 @@
+---
+description: Use Groww MCP for read-only account and market analysis in this repository.
+alwaysApply: true
+---
+
+Use Groww MCP only for read operations such as viewing holdings, positions, charts, and market data. Never call an MCP tool that places, modifies, or cancels an order, including similarly named variants. If asked to place an order through MCP, decline to call the tool and explain that this repository's integration is for read-only analysis.
+
+This rule is best-effort agent guidance, not a technical access control. The Groww server may still expose order tools. Do not claim that connecting it is technically read-only. A hard restriction requires a read-only tool allowlist or proxy.

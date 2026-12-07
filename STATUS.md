@@ -32,7 +32,7 @@ because the paper-against-live path hasn't been built or exercised yet.
   models ₹20 brokerage + 0.1% STT) and `GrowwBroker` (real orders, defensive
   field extraction).
 - **Risk manager** (`trader/risk/manager.py`) — hard limits enforced before any
-  order: max ₹2,500/position, max 3 positions, ₹500 daily loss kill-switch, max
+  order: max ₹5,000/position, max 10 positions, ₹1,000 daily loss kill-switch, max
   20 orders/day, LIMIT orders only.
 - **Backtest engine** (`trader/backtest.py`) — same code path as live (reuses
   PaperBroker + RiskManager). Outputs P&L, win rate, Sharpe, max drawdown, equity

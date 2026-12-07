@@ -68,17 +68,53 @@ python -m trader.engine --strategy sma --confirm-live
 
 The `--confirm-live` flag is a deliberate friction step. Without it, the engine refuses to place real orders.
 
-## Default risk limits (configured for ~₹25,000 capital)
+## Default risk limits
 
-| Limit | Value | Why |
-|---|---|---|
-| Max capital per position | ₹2,500 | ~10% of capital |
-| Max concurrent positions | 3 | Diversification floor |
-| Max daily loss | ₹500 | ~2% kill-switch |
-| Max daily orders | 20 | Catches runaway loops |
-| Allowed order types | LIMIT only | No accidental market orders |
+| Limit | Value |
+|---|---:|
+| Max capital per position | ₹5,000 |
+| Max concurrent positions | 10 |
+| Max daily loss | ₹1,000 |
+| Max daily orders | 20 |
+| Allowed order types | LIMIT only |
 
-Edit `config/settings.py` to change these. They are enforced by `trader/risk/manager.py` before every order — the broker layer never sees a non-compliant order.
+These values come from `config/settings.py`. The risk manager enforces them before it sends an order.
+
+## Check your Groww portfolio against bot state
+
+The Groww MCP OAuth connection currently fails with an issuer metadata mismatch
+(expected `https://api.groww.in/`, received `https://groww.in`). Until Groww
+fixes that, you cannot fetch a snapshot through this connection.
+
+When the MCP is available, use a prompt such as:
+
+> Read my equity holdings using Groww read tools only. Return a JSON array with
+> each holding's symbol, quantity, and average price (or invested value). Do
+> not place or change any orders.
+
+Save only that array to `logs/groww_holdings_snapshot.json`; the file is
+ignored by Git because it contains private account data. Do not copy
+credentials or access tokens into the snapshot.
+
+Then compare it with the bot's saved state:
+
+```bash
+python -m scripts.reconcile_holdings \
+  --snapshot logs/groww_holdings_snapshot.json \
+  --state logs/state_paper_<strategy>.json
+```
+
+Omit `--state` to report only on the Groww snapshot. The comparison is
+informational: paper holdings normally differ from real account holdings, and
+the position-size/count checks apply the bot's limits to the whole Groww
+account. Those account-level warnings do not establish that a bot order broke a
+limit.
+
+The repository's Cursor rule and `AGENTS.md` tell the agent not to use Groww
+MCP order tools. They are best-effort instructions, not technical controls:
+the hosted MCP may still expose order tools. A hard read-only boundary needs a
+read-only tool allowlist or proxy. Never send orders through MCP based on this
+report.
 
 ## Important warnings
 
@@ -93,3 +129,62 @@ Edit `config/settings.py` to change these. They are enforced by `trader/risk/man
 ## License
 
 Private. Do not share API keys or .env file.
+
+## Monthly US investing helper (`us_invest/`)
+
+A small, read-only tool that tells you what to buy each month to move toward a target mix.
+It never places orders and never contacts Groww (Groww has no US-stocks API).
+
+```bash
+python -m us_invest init                         # create data/us_invest/portfolio.yaml and holdings.json
+python -m us_invest plan --budget 150            # what to buy this month
+python -m us_invest deposit 100                  # you added dollars on Groww
+python -m us_invest record SPY 34.21 --price 728.08 --fee 1   # you bought on Groww
+python -m us_invest status                       # current mix vs target
+```
+
+Your files in `data/us_invest/` are git-ignored. Prices come from `yfinance`.
+
+### Daily report and email
+
+```bash
+python -m us_invest check
+python -m us_invest email --dry-run
+```
+
+The report shows portfolio weights, daily and weekly changes, the 200-day
+average, 52-week drawdown, available business metrics, VIX, attention flags,
+and the **unchanged output of the monthly plan**. A weekly-jump flag repeats
+the plan's existing “Wait” rule. The report never changes holdings or places
+orders. Yahoo Finance is an unofficial source; missing or stale data is shown
+as unavailable.
+
+For local email, create a Gmail app password and set these environment
+variables in your shell (never commit them):
+
+```bash
+export GMAIL_ADDRESS="you@gmail.com"
+export GMAIL_APP_PASSWORD="your-app-password"
+export EMAIL_TO="you@example.com"
+python -m us_invest email
+```
+
+The dry run fetches and renders the report but sends no email.
+
+After this branch is merged to the default branch, GitHub Actions can send the
+report on weekdays at 21:30 UTC (03:00 IST the following morning). Add these
+repository Actions secrets:
+
+| Secret | Value |
+|---|---|
+| `GMAIL_ADDRESS` | Gmail sender address |
+| `GMAIL_APP_PASSWORD` | Gmail app password |
+| `EMAIL_TO` | Recipient address |
+| `US_INVEST_PORTFOLIO_YAML` | Contents of your `portfolio.yaml` |
+| `US_INVEST_HOLDINGS_JSON` | Contents of your `holdings.json` |
+
+The workflow writes the portfolio inputs only to the temporary GitHub runner
+and does not print them. Keep the local files in `data/us_invest/` private and
+update the two portfolio secrets after recording a deposit or buy. GitHub may
+disable scheduled workflows after 60 days without repository activity; use
+Actions → US daily portfolio report → Run workflow to start it manually.

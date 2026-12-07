@@ -20,7 +20,10 @@ env/
 logs/*.log
 logs/*.jsonl
 logs/*.csv
+logs/groww_holdings_snapshot.json
 data/cache/
+# Personal holdings for the monthly US investing helper
+data/us_invest/
 *.db
 *.sqlite
 
