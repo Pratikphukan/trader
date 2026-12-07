@@ -129,3 +129,18 @@ report.
 ## License
 
 Private. Do not share API keys or .env file.
+
+## Monthly US investing helper (`us_invest/`)
+
+A small, read-only tool that tells you what to buy each month to move toward a target mix.
+It never places orders and never contacts Groww (Groww has no US-stocks API).
+
+```bash
+python -m us_invest init                         # create data/us_invest/portfolio.yaml and holdings.json
+python -m us_invest plan --budget 150            # what to buy this month
+python -m us_invest deposit 100                  # you added dollars on Groww
+python -m us_invest record SPY 34.21 --price 728.08 --fee 1   # you bought on Groww
+python -m us_invest status                       # current mix vs target
+```
+
+Your files in `data/us_invest/` are git-ignored. Prices come from `yfinance`.

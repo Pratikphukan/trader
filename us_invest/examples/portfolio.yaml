@@ -1,0 +1,19 @@
+# Your target mix. Weights are percent and must add up to 100.
+# CASH is the dollars you keep unspent as a safety reserve.
+targets:
+  SPY: 35    # S&P 500 ETF
+  QQQ: 25    # Nasdaq 100 ETF
+  NVDA: 10
+  MSFT: 10
+  GOOGL: 10
+  CASH: 10
+
+# Default amount to invest each month (USD). Override with: plan --budget 150
+monthly_budget_usd: 150
+
+settings:
+  min_order_usd: 10        # skip orders smaller than this (the $1 minimum fee would be too big)
+  max_orders: 2            # use at most this many orders per month
+  max_week_gain_pct: 15    # do not buy a symbol that rose more than this in about a week
+  brokerage_pct: 0.1       # Groww US stocks: 0.1% of order value ...
+  brokerage_min_usd: 1.0   # ... or $1 per order, whichever is higher
