@@ -144,3 +144,47 @@ python -m us_invest status                       # current mix vs target
 ```
 
 Your files in `data/us_invest/` are git-ignored. Prices come from `yfinance`.
+
+### Daily report and email
+
+```bash
+python -m us_invest check
+python -m us_invest email --dry-run
+```
+
+The report shows portfolio weights, daily and weekly changes, the 200-day
+average, 52-week drawdown, available business metrics, VIX, attention flags,
+and the **unchanged output of the monthly plan**. A weekly-jump flag repeats
+the plan's existing “Wait” rule. The report never changes holdings or places
+orders. Yahoo Finance is an unofficial source; missing or stale data is shown
+as unavailable.
+
+For local email, create a Gmail app password and set these environment
+variables in your shell (never commit them):
+
+```bash
+export GMAIL_ADDRESS="you@gmail.com"
+export GMAIL_APP_PASSWORD="your-app-password"
+export EMAIL_TO="you@example.com"
+python -m us_invest email
+```
+
+The dry run fetches and renders the report but sends no email.
+
+After this branch is merged to the default branch, GitHub Actions can send the
+report on weekdays at 21:30 UTC (03:00 IST the following morning). Add these
+repository Actions secrets:
+
+| Secret | Value |
+|---|---|
+| `GMAIL_ADDRESS` | Gmail sender address |
+| `GMAIL_APP_PASSWORD` | Gmail app password |
+| `EMAIL_TO` | Recipient address |
+| `US_INVEST_PORTFOLIO_YAML` | Contents of your `portfolio.yaml` |
+| `US_INVEST_HOLDINGS_JSON` | Contents of your `holdings.json` |
+
+The workflow writes the portfolio inputs only to the temporary GitHub runner
+and does not print them. Keep the local files in `data/us_invest/` private and
+update the two portfolio secrets after recording a deposit or buy. GitHub may
+disable scheduled workflows after 60 days without repository activity; use
+Actions → US daily portfolio report → Run workflow to start it manually.

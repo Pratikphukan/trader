@@ -11,12 +11,16 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
 from us_invest import storage
 from us_invest.plan import CASH, Plan, make_plan, portfolio_rows
 from us_invest.prices import fetch_quotes
+from us_invest.metrics import fetch_business_metrics, fetch_price_metrics
+from us_invest.mailer import MailerError, send_report
+from us_invest.report import build_report, render_text
 
 EXAMPLES = Path(__file__).parent / "examples"
 
@@ -92,6 +96,49 @@ def _plan(args: argparse.Namespace) -> int:
     return 0
 
 
+def _daily_report(args: argparse.Namespace) -> int:
+    sender = os.getenv("GMAIL_ADDRESS", "")
+    app_password = os.getenv("GMAIL_APP_PASSWORD", "")
+    recipient = os.getenv("EMAIL_TO", "")
+    if args.command == "email" and not args.dry_run and not all((sender, app_password, recipient)):
+        raise MailerError("Set GMAIL_ADDRESS, GMAIL_APP_PASSWORD, and EMAIL_TO.")
+
+    config, holdings_path = _paths(args)
+    targets, monthly_budget, settings = storage.load_config(config)
+    holdings = storage.load_holdings(holdings_path)
+    symbols = _symbols(targets, holdings)
+    all_metrics = fetch_price_metrics([*symbols, "^VIX"])
+    prices = {symbol: all_metrics.get(symbol) for symbol in symbols}
+    if not any(metric is not None and metric.price is not None for metric in prices.values()):
+        raise RuntimeError("No portfolio price data was available; Yahoo Finance may be unavailable.")
+    vix_metric = all_metrics.get("^VIX")
+    vix = vix_metric.price if vix_metric else None
+
+    cache_path = Path(
+        args.cache_path
+        or os.getenv("US_INVEST_CACHE_PATH", str(Path(args.dir) / "cache" / "business_metrics.json"))
+    )
+    business, fetched_at = fetch_business_metrics(symbols, cache_path)
+    report = build_report(
+        targets,
+        holdings,
+        monthly_budget,
+        settings,
+        prices,
+        business,
+        vix,
+        business_fetched_at=fetched_at,
+    )
+    if args.command == "check" or args.dry_run:
+        print(render_text(report))
+    if args.command == "email" and not args.dry_run:
+        send_report(report, sender, app_password, recipient)
+        print("Email sent.")
+    elif args.command == "email":
+        print("Dry run: no email was sent.")
+    return 0
+
+
 def _deposit(args: argparse.Namespace) -> int:
     _, holdings = _paths(args)
     data = storage.load_holdings(holdings)
@@ -133,6 +180,15 @@ def build_parser() -> argparse.ArgumentParser:
     record.add_argument("--price", type=float, required=True, help="Average price per share")
     record.add_argument("--fee", type=float, default=0.0, help="Brokerage and charges in USD")
     record.set_defaults(handler=_record)
+
+    check = sub.add_parser("check", help="Build the daily portfolio report")
+    check.add_argument("--cache-path", help="Business-metric cache file")
+    check.set_defaults(handler=_daily_report)
+
+    email = sub.add_parser("email", help="Email the daily portfolio report")
+    email.add_argument("--dry-run", action="store_true", help="Print the report without sending")
+    email.add_argument("--cache-path", help="Business-metric cache file")
+    email.set_defaults(handler=_daily_report)
     return parser
 
 

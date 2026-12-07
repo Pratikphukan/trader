@@ -35,7 +35,8 @@ drop from the high, 35 days for stale holdings) are settings with these defaults
 #### Scenario: Large weekly jump
 - **WHEN** a symbol rose more than `max_week_gain_pct` over about a week
 - **THEN** an informational flag names the symbol and the weekly change
-- **AND** the flag matches the existing plan's "Wait" note for that symbol (the plan already skips buying it)
+- **AND** the flag uses the same `max_week_gain_pct` threshold as the existing plan
+- **AND** when that symbol is an eligible buy, the plan's existing "Wait" note also skips it
 - **AND** the report does not add or remove any order beyond what the existing plan outputs
 - **AND** the report leaves the decision to the user
 

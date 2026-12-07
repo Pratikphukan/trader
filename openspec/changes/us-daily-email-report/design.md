@@ -4,9 +4,9 @@
   quotes), `storage.py` (load/save, folder from `US_INVEST_DIR` or `data/us_invest`),
   and `cli.py` (argparse subcommands: init, status, plan, deposit, record).
 - `data/us_invest/` is git-ignored, so holdings and targets exist only on the local Mac.
-- `us_invest/` itself is still untracked in git. It must be committed before any
-  workflow can run it.
-- yfinance is unofficial and can return gaps or fail.
+- The `us_invest` monthly planner is committed in this branch. Portfolio files
+  remain local under `data/us_invest/` and are git-ignored.
+- `yfinance` is already a dependency and is unofficial; it can return gaps or fail.
 
 ## Goals / Non-Goals
 
@@ -47,10 +47,11 @@
    5 points; price below 200-day average; weekly jump above `max_week_gain_pct`
    (existing setting); drawdown from high over 20%; stale holdings; missing data.
    The report includes the unchanged output of the existing monthly plan alongside
-   these flags. The report never adds or removes an order itself. Note that the plan
-   already skips a symbol above `max_week_gain_pct` (see `plan.py`), so the weekly
-   jump flag simply repeats that "Wait" note. Forward P/E more than 30% above its own cached 1-year
-   median is a possible later addition and is NOT in version one.
+   these flags. The report never adds or removes an order itself. The weekly-jump
+   flag uses the plan's `max_week_gain_pct` threshold; the plan emits its "Wait"
+   note when that symbol is otherwise an eligible buy. Forward P/E more than 30%
+   above its own cached 1-year median is a possible later addition and is NOT in
+   version one.
 
 6. **Email.** Standard library `smtplib` with `smtp.gmail.com:465` (SSL), `email.message`
    with plain-text plus HTML. Credentials from env vars `GMAIL_ADDRESS`,

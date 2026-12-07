@@ -47,7 +47,7 @@ reports and never places orders.
   `US_INVEST_PORTFOLIO_YAML`, `US_INVEST_HOLDINGS_JSON`.
 - Uses `yfinance` (already a dependency). No new Python packages; email uses the
   standard library (`smtplib`, `email`).
-- Prerequisite: `us_invest/` and `tests/test_us_invest.py` are not committed yet
-  and must be committed for the workflow to run.
+- The committed `us_invest/` monthly planner supplies the existing target-weight
+  plan; private portfolio files remain outside Git.
 - Out of scope: Indian holdings and the Groww MCP (cannot run on a schedule),
   automatic trading, and automatic rebalancing of target weights.
