@@ -42,11 +42,14 @@
    data fails. One failed symbol must not fail the whole report; failure of all price
    data does fail the run.
 
-5. **Flags are simple, fixed rules** (thresholds in `Settings`, with defaults):
-   weight over target by more than 5 points; price below 200-day average; weekly
-   jump above `max_week_gain_pct` (existing setting); drawdown from high over 20%;
-   forward P/E more than 30% above its own cached 1-year median is a possible later
-   addition and is NOT in version one.
+5. **Flags are informational and do not alter the plan.** Use simple, fixed rules
+   (thresholds in `Settings`, with defaults): weight over target by more than
+   5 points; price below 200-day average; weekly jump above `max_week_gain_pct`
+   (existing setting); drawdown from high over 20%; stale holdings; missing data.
+   The report includes the unchanged output of the existing monthly plan alongside
+   these flags. A flag may prompt the user to review a suggested buy, but does not
+   suppress or rewrite it. Forward P/E more than 30% above its own cached 1-year
+   median is a possible later addition and is NOT in version one.
 
 6. **Email.** Standard library `smtplib` with `smtp.gmail.com:465` (SSL), `email.message`
    with plain-text plus HTML. Credentials from env vars `GMAIL_ADDRESS`,

@@ -32,7 +32,9 @@ The system SHALL list flags at the top of the report.
 
 #### Scenario: Large weekly jump
 - **WHEN** a symbol rose more than `max_week_gain_pct` over about a week
-- **THEN** a flag says buying that symbol would be skipped
+- **THEN** an informational flag names the symbol and the weekly change
+- **AND** the existing monthly plan remains unchanged, including any suggested buy for that symbol
+- **AND** the report leaves the decision to the user
 
 #### Scenario: Nothing to flag
 - **WHEN** no flag applies
