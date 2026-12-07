@@ -17,8 +17,8 @@ signal without opening a terminal.
   and actual vs target weight. It also shows market context (VIX).
 - Add informational flags for things that need attention (for example: weight far
   above target, price below the 200-day average, weekly jump above the existing
-  limit, missing data). Flags do not change the existing monthly plan or remove
-  suggested buys; the user decides what action to take.
+  limit, missing data). Flags do not change the existing monthly plan or add or
+  remove orders; the user decides what action to take.
 - Add an `email` command that sends the same report as an HTML email through
   Gmail SMTP with an app password.
 - Add a GitHub Actions workflow that runs the email command on a daily schedule

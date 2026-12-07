@@ -20,7 +20,9 @@ and for the portfolio as a whole.
 - **AND** does not omit the symbol or silently show a blank or zero
 
 ### Requirement: Report flags items that need attention
-The system SHALL list flags at the top of the report.
+The system SHALL list flags at the top of the report. The thresholds used below
+(5 percentage points for weight, `max_week_gain_pct` for weekly jump, 20% for
+drop from the high, 35 days for stale holdings) are settings with these defaults.
 
 #### Scenario: Weight above target
 - **WHEN** a symbol's actual weight is more than 5 percentage points above its target
@@ -33,7 +35,8 @@ The system SHALL list flags at the top of the report.
 #### Scenario: Large weekly jump
 - **WHEN** a symbol rose more than `max_week_gain_pct` over about a week
 - **THEN** an informational flag names the symbol and the weekly change
-- **AND** the existing monthly plan remains unchanged, including any suggested buy for that symbol
+- **AND** the flag matches the existing plan's "Wait" note for that symbol (the plan already skips buying it)
+- **AND** the report does not add or remove any order beyond what the existing plan outputs
 - **AND** the report leaves the decision to the user
 
 #### Scenario: Nothing to flag

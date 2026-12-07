@@ -47,8 +47,9 @@
    5 points; price below 200-day average; weekly jump above `max_week_gain_pct`
    (existing setting); drawdown from high over 20%; stale holdings; missing data.
    The report includes the unchanged output of the existing monthly plan alongside
-   these flags. A flag may prompt the user to review a suggested buy, but does not
-   suppress or rewrite it. Forward P/E more than 30% above its own cached 1-year
+   these flags. The report never adds or removes an order itself. Note that the plan
+   already skips a symbol above `max_week_gain_pct` (see `plan.py`), so the weekly
+   jump flag simply repeats that "Wait" note. Forward P/E more than 30% above its own cached 1-year
    median is a possible later addition and is NOT in version one.
 
 6. **Email.** Standard library `smtplib` with `smtp.gmail.com:465` (SSL), `email.message`
