@@ -219,6 +219,17 @@ def test_settings_accept_google_sheets_date_serial():
     assert updated == date(2026, 12, 9)
 
 
+def test_settings_reject_ambiguous_slash_dates_and_accept_unambiguous_ones():
+    base = [["key", "value"], ["cash_usd", "0"], ["monthly_budget_usd", "1"]]
+    with pytest.raises(SheetDataError, match="ambiguous slash-form date"):
+        parse_settings([*base, ["holdings_updated_on", "05/12/2026"]])
+
+    _cash, _budget, _settings, updated = parse_settings(
+        [*base, ["holdings_updated_on", "13/05/2026"]]
+    )
+    assert updated == date(2026, 5, 13)
+
+
 def test_report_shows_price_date_inr_exposure_earnings_and_grouped_flags():
     today = date(2026, 12, 9)
     history = [
@@ -432,16 +443,22 @@ def test_history_write_upserts_same_day_and_replaces_flags():
         FakeWorksheet("Run_Log", [HEADERS["Run_Log"]]),
     ])
     client = FakeClient(book)
-    metric = BusinessMetrics("MSFT", forward_pe=12)
+    business = {
+        "MSFT": BusinessMetrics("MSFT", forward_pe=12.0),
+        "NVDA": BusinessMetrics("NVDA", forward_pe=18.5),
+    }
     for _ in range(2):
-        write_report_history(client, "sheet", date(2026, 12, 9), {"MSFT": metric}, (Flag("new", "new flag"),), "quality")
+        write_report_history(client, "sheet", date(2026, 12, 9), business, (Flag("new", "new flag"),), "quality")
 
     assert book.tabs["PE_History"].values == [
         [*HEADERS["PE_History"], "note"],
-        ["2026-12-09", "MSFT", "12", "keep this manual note"],
+        ["2026-12-09", "MSFT", 12.0, "keep this manual note"],
+        ["2026-12-09", "NVDA", 18.5, ""],
     ]
     assert book.tabs["Flags_Last"].values[1] == ["new", "new flag", "2026-12-09"]
     assert len(book.tabs["Run_Log"].values) == 3
+    assert book.tabs["Run_Log"].values[-1][1] == 1
+    assert type(book.tabs["Run_Log"].values[-1][1]) is int
 
 
 def test_failed_pe_history_cell_write_keeps_existing_history():

@@ -68,9 +68,29 @@ def _parse_sheet_date(value: Any) -> date | None:
     except (ValueError, OverflowError):
         pass
 
-    # Accept common strings as a fallback for manually supplied values and
-    # fake clients that do not implement UNFORMATTED_VALUE.
-    for pattern in ("%m/%d/%Y", "%d/%m/%Y", "%b %d, %Y", "%d %b %Y"):
+    # A slash date can be interpreted safely only when its order is clear.
+    parts = raw.split("/")
+    if len(parts) == 3 and all(part.isdigit() for part in parts):
+        first, second, _year = (int(part) for part in parts)
+        if len(parts[0]) == 4:
+            patterns = ("%Y/%m/%d",)
+        elif first <= 12 and second <= 12:
+            raise ValueError(
+                "ambiguous slash-form date; use YYYY-MM-DD or enter a Google Sheets date cell"
+            )
+        elif first > 12 and second <= 12:
+            patterns = ("%d/%m/%Y",)
+        elif second > 12 and first <= 12:
+            patterns = ("%m/%d/%Y",)
+        else:
+            patterns = ()
+    else:
+        patterns = ()
+
+    # Accept unambiguous numeric strings and named-month strings as a fallback
+    # for manually supplied values and fake clients without UNFORMATTED_VALUE.
+    patterns += ("%b %d, %Y", "%d %b %Y")
+    for pattern in patterns:
         try:
             return datetime.strptime(raw, pattern).date()
         except ValueError:
@@ -302,7 +322,7 @@ def write_report_history(
             if metric.is_etf or metric.forward_pe is None:
                 continue
             key = (run_date.isoformat(), symbol.upper())
-            value = str(metric.forward_pe)
+            value = metric.forward_pe
             row_number = rows_by_key.get(key)
             if row_number is not None:
                 # Update only the P/E cell; preserve other columns and notes.
@@ -313,8 +333,6 @@ def write_report_history(
                 row[columns["symbol"]] = key[1]
                 row[columns["forward_pe"]] = value
                 pe_sheet.append_row(row, value_input_option="RAW")
-                rows_by_key[key] = len(current) + 1
-                current.append(row)
 
         flags_sheet = book.worksheet("Flags_Last")
         _write_rows(
@@ -323,7 +341,7 @@ def write_report_history(
         )
         log_sheet = book.worksheet("Run_Log")
         log_sheet.append_row(
-            [run_date.isoformat(), str(sum(f.key != "nothing_needs_attention" for f in flags)), data_quality, "true"],
+            [run_date.isoformat(), sum(f.key != "nothing_needs_attention" for f in flags), data_quality, "true"],
             value_input_option="RAW",
         )
     except SheetDataError:
