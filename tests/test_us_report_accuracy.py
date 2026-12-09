@@ -1,0 +1,621 @@
+from __future__ import annotations
+
+import json
+from datetime import date, timedelta
+
+import pandas as pd
+import pytest
+
+from us_invest.history import Flag, diff_flags, look_through_weights, pe_status
+from us_invest.metrics import (
+    BusinessMetrics,
+    PriceMetrics,
+    _optional_business_data,
+    fetch_business_metrics,
+    parse_next_earnings_date,
+    parse_top_holdings,
+    price_metrics_from_history,
+)
+from us_invest.plan import Settings
+from us_invest.report import build_report, render_html, render_text
+from us_invest.sheet import (
+    HEADERS,
+    SheetDataError,
+    init_sheet,
+    parse_holdings,
+    parse_inputs,
+    parse_settings,
+    parse_targets,
+    read_inputs,
+    read_report_history,
+    write_report_history,
+)
+
+
+def test_price_metrics_keep_the_last_history_date_and_handle_empty_history():
+    frame = pd.DataFrame(
+        {"Close": [10.0, 11.0], "High": [10.5, 11.5]},
+        index=pd.to_datetime(["2026-12-07", "2026-12-08"]),
+    )
+    assert price_metrics_from_history("ABC", frame).as_of == date(2026, 12, 8)
+    assert price_metrics_from_history("ABC", frame.iloc[0:0]).as_of is None
+
+
+def test_diff_flags_groups_new_continuing_and_cleared_by_key():
+    previous = [Flag("old", "old text"), Flag("same", "before")]
+    current = [Flag("same", "after"), Flag("new", "new text")]
+
+    changes = diff_flags(previous, current)
+
+    assert [(item.key, item.text) for item in changes.new] == [("new", "new text")]
+    assert [(item.key, item.text) for item in changes.continuing] == [("same", "after")]
+    assert [(item.key, item.text) for item in changes.cleared] == [("old", "old text")]
+    assert len(diff_flags([], current).new) == 2
+
+
+def test_pe_status_requires_60_days_and_flags_more_than_30_percent_above_median():
+    today = date(2026, 12, 9)
+    rows = [
+        {"date": (today - timedelta(days=days)).isoformat(), "symbol": "MSFT", "forward_pe": 10}
+        for days in range(1, 61)
+    ]
+    assert pe_status("MSFT", 14, False, rows[:59], today=today).text == "building history (59 days)"
+    status = pe_status("MSFT", 13, False, rows, today=today)
+    assert not status.is_high  # exactly 30% is within the threshold
+    status = pe_status("MSFT", 13.01, False, rows, today=today)
+    assert status.is_high and "above 365-day median" in status.text
+    assert pe_status("SPY", 20, True, rows, today=today).text == "not applicable (ETF)"
+    assert pe_status("MSFT", None, False, rows, today=today).text == "data missing"
+
+
+def test_look_through_adds_direct_and_known_etf_exposure():
+    weights = look_through_weights(
+        {"SPY": 40, "MSFT": 10},
+        {"SPY": {"MSFT": 7.0}},
+    )
+    assert weights["MSFT"] == pytest.approx(12.8)
+    assert weights["SPY"] == 40
+
+
+def test_look_through_does_not_turn_missing_etf_data_into_zero():
+    weights = look_through_weights({"SPY": 40, "MSFT": 10}, {"SPY": None})
+    assert weights["MSFT"] is None
+
+
+def test_optional_yahoo_data_parses_etf_holdings_and_earnings_shapes():
+    holdings = pd.DataFrame(
+        {"Name": ["Microsoft", "NVIDIA"], "Holding Percent": [0.08, 0.04]},
+        index=pd.Index(["MSFT", "NVDA"], name="symbol"),
+    )
+    assert parse_top_holdings(holdings) == {"MSFT": 8.0, "NVDA": 4.0}
+    today = date(2026, 12, 9)
+    assert parse_next_earnings_date(
+        {"Earnings Date": ["2026-12-01", "2026-12-15"]}, today=today
+    ) == date(2026, 12, 15)
+    assert parse_next_earnings_date({"Earnings Date": "2026-12-10"}, today=today) == date(2026, 12, 10)
+    assert parse_next_earnings_date({"Earnings Date": ["2026-12-01"]}, today=today) is None
+    assert parse_next_earnings_date({}, today=today) is None
+
+
+def test_optional_yahoo_fetch_failures_do_not_escape():
+    class BrokenTicker:
+        @property
+        def funds_data(self):
+            raise RuntimeError("provider unavailable")
+
+        @property
+        def calendar(self):
+            raise RuntimeError("provider unavailable")
+
+    assert _optional_business_data(BrokenTicker()) == (None, None)
+
+
+def test_business_cache_persists_etf_holdings_and_earnings_date(tmp_path):
+    cache = tmp_path / "business.json"
+
+    class FakeTicker:
+        info = {"forwardPE": 20, "quoteType": "ETF"}
+        funds_data = type("Funds", (), {"top_holdings": pd.DataFrame(
+            {"Name": ["Microsoft"], "Holding Percent": [0.08]},
+            index=pd.Index(["MSFT"], name="symbol"),
+        )})()
+        calendar = {"Earnings Date": ["2030-01-02"]}
+
+    first, fetched_at = fetch_business_metrics(
+        ["SPY"], cache, now=pd.Timestamp("2026-12-01", tz="UTC").to_pydatetime(),
+        ticker_factory=lambda _symbol: FakeTicker(), sleep=lambda _seconds: None,
+    )
+    second, second_fetched_at = fetch_business_metrics(
+        ["SPY"], cache, now=pd.Timestamp("2026-12-02", tz="UTC").to_pydatetime(),
+        ticker_factory=lambda _symbol: (_ for _ in ()).throw(AssertionError("cache was ignored")),
+        sleep=lambda _seconds: None,
+    )
+    assert first["SPY"].top_holdings == {"MSFT": 8.0}
+    assert second["SPY"].next_earnings_date == date(2030, 1, 2)
+    assert second == first and second_fetched_at == fetched_at
+
+
+def test_legacy_business_cache_is_refreshed_for_new_optional_metrics(tmp_path):
+    cache = tmp_path / "business.json"
+    cache.write_text(json.dumps({
+        "fetched_at": "2026-12-09T00:00:00+00:00",
+        "symbols": {"SPY": {"symbol": "SPY", "forward_pe": 20, "is_etf": True}},
+    }))
+
+    class FakeTicker:
+        info = {"forwardPE": 20, "quoteType": "ETF"}
+        funds_data = type("Funds", (), {"top_holdings": pd.DataFrame(
+            {"Name": ["Microsoft"], "Holding Percent": [0.08]},
+            index=pd.Index(["MSFT"], name="symbol"),
+        )})()
+        calendar = {"Earnings Date": ["2026-12-20"]}
+
+    calls = []
+    metrics, _fetched_at = fetch_business_metrics(
+        ["SPY"], cache, now=pd.Timestamp("2026-12-09", tz="UTC").to_pydatetime(),
+        ticker_factory=lambda symbol: (calls.append(symbol) or FakeTicker()), sleep=lambda _seconds: None,
+    )
+    assert calls == ["SPY"]
+    assert metrics["SPY"].top_holdings == {"MSFT": 8.0}
+    assert metrics["SPY"].next_earnings_date == date(2026, 12, 20)
+
+
+def test_sheet_parsers_accept_clean_rows_and_build_synthetic_holdings_date():
+    targets, budget, settings, holdings = parse_inputs(
+        [["symbol", "weight_pct"], ["SPY", "70"], ["CASH", "30"]],
+        [["symbol", "shares"], ["SPY", "1.25"]],
+        [["key", "value"], ["cash_usd", "200"], ["monthly_budget_usd", "50"],
+         ["holdings_updated_on", "2026-12-08"], ["max_orders", "1"]],
+    )
+    assert targets == {"SPY": 70, "CASH": 30}
+    assert budget == 50
+    assert settings.max_orders == 1
+    assert holdings["positions"] == {"SPY": 1.25}
+    assert holdings["trades"] == [{"date": "2026-12-08", "type": "SHEET_UPDATE"}]
+
+
+def test_sheet_read_inputs_uses_fake_google_client_and_reports_history_read_failure():
+    book = FakeBook([
+        FakeWorksheet("Targets", [["symbol", "weight_pct"], ["SPY", "80"], ["CASH", "20"]]),
+        FakeWorksheet("Holdings", [["symbol", "shares"], ["SPY", "2"]]),
+        FakeWorksheet("Settings", [["key", "value"], ["cash_usd", "100"], ["monthly_budget_usd", "50"]]),
+    ])
+    targets, budget, _settings, holdings = read_inputs(FakeClient(book), "sheet")
+    assert targets["SPY"] == 80 and budget == 50 and holdings["positions"]["SPY"] == 2
+    history, flags, available, has_run = read_report_history(FakeClient(book), "sheet")
+    assert history == [] and flags == [] and not available and not has_run
+
+
+@pytest.mark.parametrize(
+    "rows, expected",
+    [
+        ([["symbol"], ["SPY"]], "Targets row 1 field weight_pct"),
+        ([["symbol", "weight_pct"], ["SPY", "50"], ["CASH", "40"]], "Targets row 1 field weight_pct"),
+        ([["symbol", "weight_pct"], ["SPY", ""], ["CASH", "100"]], "Targets row 2 field weight_pct"),
+        ([["symbol", "weight_pct"], ["SPY", "$50"], ["CASH", "50"]], "Targets row 2 field weight_pct"),
+        ([["symbol", "weight_pct"], ["SPY", "50,000"], ["CASH", "50"]], "Targets row 2 field weight_pct"),
+    ],
+)
+def test_target_parser_is_strict(rows, expected):
+    with pytest.raises(SheetDataError, match=expected):
+        parse_targets(rows)
+
+
+def test_holdings_and_settings_reject_negative_shares_and_blank_numbers():
+    with pytest.raises(SheetDataError, match="Holdings row 2 field shares"):
+        parse_holdings([["symbol", "shares"], ["SPY", "-1"]])
+    with pytest.raises(SheetDataError, match="Settings row 2 field cash_usd"):
+        parse_settings([["key", "value"], ["cash_usd", ""], ["monthly_budget_usd", "1"]])
+
+
+def test_settings_accept_google_sheets_date_serial():
+    serial = (date(2026, 12, 9) - date(1899, 12, 30)).days
+    _cash, _budget, _settings, updated = parse_settings([
+        ["key", "value"],
+        ["cash_usd", "0"],
+        ["monthly_budget_usd", "1"],
+        ["holdings_updated_on", str(serial)],
+    ])
+    assert updated == date(2026, 12, 9)
+
+
+def test_settings_reject_ambiguous_slash_dates_and_accept_unambiguous_ones():
+    base = [["key", "value"], ["cash_usd", "0"], ["monthly_budget_usd", "1"]]
+    with pytest.raises(SheetDataError, match="ambiguous slash-form date"):
+        parse_settings([*base, ["holdings_updated_on", "05/12/2026"]])
+
+    _cash, _budget, _settings, updated = parse_settings(
+        [*base, ["holdings_updated_on", "13/05/2026"]]
+    )
+    assert updated == date(2026, 5, 13)
+
+
+def test_report_shows_price_date_inr_exposure_earnings_and_grouped_flags():
+    today = date(2026, 12, 9)
+    history = [
+        {"date": (today - timedelta(days=days)).isoformat(), "symbol": "MSFT", "forward_pe": 10}
+        for days in range(1, 61)
+    ]
+    report = build_report(
+        {"SPY": 50, "MSFT": 40, "OLD": 0, "CASH": 10},
+        {"cash_usd": 0, "positions": {"SPY": 2, "MSFT": 2}, "trades": [{"date": today.isoformat()}]},
+        50,
+        Settings(),
+        {
+            "SPY": PriceMetrics("SPY", 100, as_of=today),
+            "MSFT": PriceMetrics("MSFT", 100, as_of=today),
+            "OLD": PriceMetrics("OLD", 50, as_of=today),
+        },
+        {
+            "SPY": BusinessMetrics("SPY", is_etf=True, top_holdings={"MSFT": 5}),
+            "MSFT": BusinessMetrics("MSFT", forward_pe=14, next_earnings_date=today + timedelta(days=7)),
+            "OLD": BusinessMetrics("OLD", next_earnings_date=today - timedelta(days=1)),
+        },
+        18,
+        today=today,
+        history=history,
+        has_previous_run=True,
+        previous_flags=[Flag("old", "previous issue"), Flag("overweight:MSFT", "older overweight wording")],
+        inr_metrics=PriceMetrics("INR=X", 84, week_change_pct=1.2, as_of=today),
+    )
+    text = render_text(report)
+    html = render_html(report)
+    row = next(row for row in report.rows if row.symbol == "MSFT")
+    expired_earnings_row = next(row for row in report.rows if row.symbol == "OLD")
+
+    assert report.prices_as_of == today
+    assert report.total_value_inr == 33_600
+    assert row.look_through_weight_pct == pytest.approx(52.5)
+    assert row.pe_history_status.startswith("14.0, 40% above")
+    assert any(flag.key == "pe_high:MSFT" for flag in report.flag_changes.new)
+    assert any(flag.key == "earnings_soon:MSFT" for flag in report.flag_changes.new)
+    assert expired_earnings_row.next_earnings_date is None
+    assert "New since last run" in text and "Still active" in text and "Cleared" in text
+    assert "Prices as of: 2026-12-09" in text and "Portfolio value in INR" in text
+    assert "At least incl. ETFs" in html and "Earnings" in html
+    assert "previous issue" in html
+    assert "older overweight wording" not in html
+
+
+def test_report_marks_old_prices_and_shows_nothing_needs_attention():
+    report = build_report(
+        {"SPY": 90, "CASH": 10},
+        {"cash_usd": 100, "positions": {}, "trades": [{"date": "2026-12-09"}]},
+        10,
+        Settings(),
+        {"SPY": PriceMetrics("SPY", 100, as_of=date(2026, 12, 8))},
+        {},
+        None,
+        today=date(2026, 12, 9),
+    )
+    assert any(flag.key == "stale_prices" for flag in report.flags)
+    assert "Nothing needs attention." not in render_text(report)
+
+    no_flags = build_report(
+        {"SPY": 90, "CASH": 10},
+        {"cash_usd": 100, "positions": {}, "trades": [{"date": "2026-12-09"}]},
+        10,
+        Settings(),
+        {"SPY": PriceMetrics("SPY", 100, as_of=date(2026, 12, 9))},
+        {},
+        None,
+        today=date(2026, 12, 9),
+        has_previous_run=True,
+    )
+    assert "Nothing needs attention." in render_text(no_flags)
+    assert "Nothing needs attention." in render_html(no_flags)
+
+
+def test_report_uses_history_unavailable_without_stopping_render():
+    report = build_report(
+        {"SPY": 100}, {"cash_usd": 0, "positions": {}, "trades": []}, 0,
+        Settings(), {"SPY": PriceMetrics("SPY", 100)}, {}, None,
+        history_available=False,
+    )
+    assert report.rows[0].pe_history_status == "history unavailable"
+    assert "history unavailable" in render_text(report)
+
+
+def test_data_quality_counts_missing_symbol_and_metric_and_inr_can_be_missing():
+    report = build_report(
+        {"SPY": 50, "MSFT": 40, "CASH": 10},
+        {"cash_usd": 20, "positions": {"MSFT": 1}, "trades": [{"date": "2026-12-09"}]},
+        0,
+        Settings(),
+        {"SPY": PriceMetrics("SPY", 100), "MSFT": PriceMetrics("MSFT", error="missing")},
+        {"SPY": BusinessMetrics("SPY", is_etf=True), "MSFT": BusinessMetrics("MSFT")},
+        None,
+        today=date(2026, 12, 9),
+    )
+    text = render_text(report)
+    assert "Price data: 1/2 symbols" in report.data_quality
+    assert "missing displayed fields" in report.data_quality
+    assert "Portfolio value: data missing" in text
+    assert "Portfolio value in INR: data missing" in text
+
+
+class FakeWorksheet:
+    def __init__(self, title, values=None):
+        self.title = title
+        self.values = values or []
+        self.book = None
+
+    def get_all_values(self, **_kwargs):
+        return self.values
+
+    def clear(self):
+        self.values = []
+
+    def update(self, values, range_name=None):
+        self.values = values
+
+    def append_row(self, row, value_input_option=None):
+        self.values.append(row)
+
+    def update_cell(self, row, column, value):
+        while len(self.values) < row:
+            self.values.append([])
+        while len(self.values[row - 1]) < column:
+            self.values[row - 1].append("")
+        self.values[row - 1][column - 1] = value
+
+    def update_title(self, title):
+        if self.book is not None:
+            self.book.tabs.pop(self.title, None)
+            self.book.tabs[title] = self
+        self.title = title
+
+
+class FakeBook:
+    def __init__(self, worksheets=None):
+        self.tabs = {ws.title: ws for ws in (worksheets or [])}
+        for ws in self.tabs.values():
+            ws.book = self
+
+    def worksheets(self):
+        return list(self.tabs.values())
+
+    def worksheet(self, title):
+        return self.tabs[title]
+
+    def add_worksheet(self, title, rows, cols):
+        ws = FakeWorksheet(title)
+        ws.book = self
+        self.tabs[title] = ws
+        return ws
+
+
+class FakeClient:
+    def __init__(self, book):
+        self.book = book
+
+    def open_by_key(self, _sheet_id):
+        return self.book
+
+
+def test_sheet_init_creates_all_six_tabs_from_local_files(tmp_path):
+    config = tmp_path / "portfolio.yaml"
+    config.write_text("targets:\n  SPY: 80\n  CASH: 20\nmonthly_budget_usd: 50\n")
+    holdings = tmp_path / "holdings.json"
+    holdings.write_text(json.dumps({"cash_usd": 100, "positions": {"SPY": 1}, "trades": []}))
+    book = FakeBook()
+
+    init_sheet(FakeClient(book), "sheet", config, holdings)
+
+    assert set(HEADERS) <= set(book.tabs)
+    assert len(book.tabs) == 6
+    assert book.tabs["Targets"].values[1] == ["SPY", 80]
+    assert book.tabs["Settings"].values[1] == ["cash_usd", 100]
+
+
+def test_sheet_init_reuses_blank_default_tab_as_targets(tmp_path):
+    config = tmp_path / "portfolio.yaml"
+    config.write_text("targets:\n  SPY: 80\n  CASH: 20\n")
+    holdings = tmp_path / "holdings.json"
+    holdings.write_text('{"cash_usd": 0, "positions": {}}')
+    book = FakeBook([FakeWorksheet("Sheet1")])
+
+    init_sheet(FakeClient(book), "sheet", config, holdings)
+
+    assert len(book.tabs) == 6
+    assert "Sheet1" not in book.tabs
+    assert book.tabs["Targets"].values[0] == HEADERS["Targets"]
+
+
+def test_sheet_init_refuses_existing_tab_data_without_force(tmp_path):
+    config = tmp_path / "portfolio.yaml"
+    config.write_text("targets:\n  SPY: 80\n  CASH: 20\n")
+    holdings = tmp_path / "holdings.json"
+    holdings.write_text('{"cash_usd": 0, "positions": {}}')
+    book = FakeBook([FakeWorksheet("Targets", [["symbol", "weight_pct"], ["MSFT", "100"]])])
+
+    with pytest.raises(SheetDataError, match="Targets already has data"):
+        init_sheet(FakeClient(book), "sheet", config, holdings)
+
+
+def test_history_write_upserts_same_day_and_replaces_flags():
+    book = FakeBook([
+        FakeWorksheet("PE_History", [
+            [*HEADERS["PE_History"], "note"],
+            ["2026-12-09", "MSFT", "10", "keep this manual note"],
+        ]),
+        FakeWorksheet("Flags_Last", [HEADERS["Flags_Last"], ["old", "old flag", "2026-12-08"]]),
+        FakeWorksheet("Run_Log", [HEADERS["Run_Log"]]),
+    ])
+    client = FakeClient(book)
+    business = {
+        "MSFT": BusinessMetrics("MSFT", forward_pe=12.0),
+        "NVDA": BusinessMetrics("NVDA", forward_pe=18.5),
+    }
+    for _ in range(2):
+        write_report_history(client, "sheet", date(2026, 12, 9), business, (Flag("new", "new flag"),), "quality")
+
+    assert book.tabs["PE_History"].values == [
+        [*HEADERS["PE_History"], "note"],
+        ["2026-12-09", "MSFT", 12.0, "keep this manual note"],
+        ["2026-12-09", "NVDA", 18.5, ""],
+    ]
+    assert book.tabs["Flags_Last"].values[1] == ["new", "new flag", "2026-12-09"]
+    assert len(book.tabs["Run_Log"].values) == 3
+    assert book.tabs["Run_Log"].values[-1][1] == 1
+    assert type(book.tabs["Run_Log"].values[-1][1]) is int
+
+
+def test_failed_pe_history_cell_write_keeps_existing_history():
+    original = [HEADERS["PE_History"], ["2026-12-09", "MSFT", "10"]]
+
+    class FailingWorksheet(FakeWorksheet):
+        def update_cell(self, _row, _column, _value):
+            raise RuntimeError("simulated Sheets write failure")
+
+    book = FakeBook([
+        FailingWorksheet("PE_History", [row[:] for row in original]),
+        FakeWorksheet("Flags_Last", [HEADERS["Flags_Last"]]),
+        FakeWorksheet("Run_Log", [HEADERS["Run_Log"]]),
+    ])
+    with pytest.raises(SheetDataError, match="report email was already sent"):
+        write_report_history(
+            FakeClient(book), "sheet", date(2026, 12, 9),
+            {"MSFT": BusinessMetrics("MSFT", forward_pe=12)},
+            (Flag("new", "new flag"),), "quality",
+        )
+    assert book.tabs["PE_History"].values == original
+
+
+def test_google_sheet_client_errors_do_not_echo_credentials(monkeypatch):
+    from us_invest import sheet
+
+    secret = "sensitive-private-key-sentinel"
+    monkeypatch.setenv("GOOGLE_SERVICE_ACCOUNT_JSON", secret)
+    monkeypatch.delenv("GOOGLE_SERVICE_ACCOUNT_FILE", raising=False)
+    with pytest.raises(RuntimeError) as exc:
+        sheet.build_google_client()
+    assert secret not in str(exc.value)
+
+    monkeypatch.delenv("GOOGLE_SERVICE_ACCOUNT_JSON", raising=False)
+    with pytest.raises(RuntimeError, match="Set GOOGLE_SERVICE_ACCOUNT_JSON"):
+        sheet.build_google_client()
+
+
+def _patch_sheet_cli(monkeypatch, *, send=None, write=None, history_available=True):
+    from us_invest import cli
+
+    targets = {"SPY": 90, "CASH": 10}
+    holdings = {"cash_usd": 100, "positions": {}, "trades": [{"date": "2026-12-09"}]}
+    monkeypatch.setenv("GOOGLE_SHEET_ID", "sheet-id-sentinel")
+    monkeypatch.setattr(cli.sheet, "build_google_client", lambda: object())
+    monkeypatch.setattr(cli.sheet, "read_inputs", lambda *args: (targets, 20, Settings(), holdings))
+    monkeypatch.setattr(cli.sheet, "read_report_history", lambda *args: ([], [], history_available, False))
+    writes = []
+    monkeypatch.setattr(
+        cli.sheet,
+        "write_report_history",
+        lambda *args: (write(*args) if write else writes.append(args)),
+    )
+    monkeypatch.setattr(
+        cli,
+        "fetch_price_metrics",
+        lambda symbols: {symbol: PriceMetrics(symbol, 100, as_of=date(2026, 12, 9)) for symbol in symbols},
+    )
+    monkeypatch.setattr(cli, "fetch_business_metrics", lambda *args: ({}, None))
+    if send:
+        monkeypatch.setattr(cli, "send_report", send)
+    else:
+        monkeypatch.setattr(cli, "send_report", lambda *args: None)
+    return cli, writes
+
+
+def test_sheet_check_and_email_dry_run_are_read_only_and_keep_sheet_values_out_of_logs(monkeypatch, capsys):
+    emails = []
+    cli, writes = _patch_sheet_cli(monkeypatch, send=lambda report, *_args: emails.append(render_html(report)))
+    sentinel = "private-holdings-sentinel"
+    monkeypatch.setenv("GOOGLE_SERVICE_ACCOUNT_JSON", sentinel)
+    monkeypatch.setenv("GMAIL_ADDRESS", "sender@example.com")
+    monkeypatch.setenv("GMAIL_APP_PASSWORD", "mail-secret-sentinel")
+    monkeypatch.setenv("EMAIL_TO", "recipient@example.com")
+
+    assert cli.main(["check"]) == 0
+    check_capture = capsys.readouterr()
+    assert "Source: Google Sheet." in check_capture.err
+    assert sentinel not in check_capture.out + check_capture.err
+    assert "sheet-id-sentinel" not in check_capture.out + check_capture.err
+    assert cli.main(["email", "--dry-run"]) == 0
+    dry_capture = capsys.readouterr()
+    assert "Dry run: no email was sent." in dry_capture.out
+    assert sentinel not in dry_capture.out + dry_capture.err
+    assert "mail-secret-sentinel" not in dry_capture.out + dry_capture.err
+    assert writes == []
+
+    assert cli.main(["email"]) == 0
+    email_capture = capsys.readouterr()
+    assert email_capture.out.strip() == "Email sent."
+    assert "SPY" not in email_capture.out + email_capture.err
+    assert sentinel not in email_capture.out + email_capture.err
+    assert len(writes) == 1
+    assert len(emails) == 1
+    assert sentinel not in emails[0]
+    assert "mail-secret-sentinel" not in emails[0]
+    assert "sheet-id-sentinel" not in emails[0]
+
+
+def test_failed_email_does_not_write_sheet_history(monkeypatch):
+    from us_invest.mailer import MailerError
+
+    def failed_send(*_args):
+        raise MailerError("smtp failure")
+
+    cli, writes = _patch_sheet_cli(monkeypatch, send=failed_send)
+    monkeypatch.setenv("GMAIL_ADDRESS", "sender@example.com")
+    monkeypatch.setenv("GMAIL_APP_PASSWORD", "mail-secret-sentinel")
+    monkeypatch.setenv("EMAIL_TO", "recipient@example.com")
+
+    assert cli.main(["email"]) == 2
+    assert writes == []
+
+
+def test_sheet_write_error_after_send_exits_without_resending(monkeypatch):
+    sends = []
+
+    def send(*_args):
+        sends.append(True)
+
+    def failed_write(*_args):
+        raise RuntimeError("write failed")
+
+    cli, _ = _patch_sheet_cli(monkeypatch, send=send, write=failed_write)
+    monkeypatch.setenv("GMAIL_ADDRESS", "sender@example.com")
+    monkeypatch.setenv("GMAIL_APP_PASSWORD", "mail-secret-sentinel")
+    monkeypatch.setenv("EMAIL_TO", "recipient@example.com")
+
+    assert cli.main(["email"]) == 2
+    assert len(sends) == 1
+
+
+def test_unreadable_sheet_stops_before_email(monkeypatch):
+    from us_invest import cli
+
+    monkeypatch.setenv("GOOGLE_SHEET_ID", "sheet-id-sentinel")
+    monkeypatch.setattr(cli.sheet, "build_google_client", lambda: object())
+    monkeypatch.setattr(cli.sheet, "read_inputs", lambda *_args: (_ for _ in ()).throw(RuntimeError("unreadable")))
+    sent = []
+    monkeypatch.setattr(cli, "send_report", lambda *_args: sent.append(True))
+    monkeypatch.setenv("GMAIL_ADDRESS", "sender@example.com")
+    monkeypatch.setenv("GMAIL_APP_PASSWORD", "mail-secret-sentinel")
+    monkeypatch.setenv("EMAIL_TO", "recipient@example.com")
+
+    assert cli.main(["email"]) == 2
+    assert sent == []
+
+
+def test_daily_workflow_uses_sheet_credentials_without_printing_secrets():
+    from pathlib import Path
+    import yaml
+
+    workflow = Path(".github/workflows/us-daily-report.yml").read_text()
+    parsed = yaml.safe_load(workflow)
+    assert "GOOGLE_SHEET_ID" in workflow
+    assert "GOOGLE_SERVICE_ACCOUNT_JSON" in workflow
+    assert "US_INVEST_PORTFOLIO_YAML" not in workflow
+    assert "US_INVEST_HOLDINGS_JSON" not in workflow
+    assert "echo ${{ secrets" not in workflow
+    assert "Email report" in workflow

@@ -11,7 +11,7 @@ import os
 import tempfile
 import time
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
@@ -24,6 +24,7 @@ class PriceMetrics:
     week_change_pct: float | None = None
     moving_average_200: float | None = None
     high_52week: float | None = None
+    as_of: date | None = None
     error: str | None = None
 
 
@@ -35,6 +36,8 @@ class BusinessMetrics:
     profit_margin_pct: float | None = None
     debt_to_equity: float | None = None
     is_etf: bool = False
+    top_holdings: dict[str, float] | None = None
+    next_earnings_date: date | None = None
 
 
 def _default_ticker(symbol: str) -> Any:
@@ -86,6 +89,14 @@ def price_metrics_from_history(symbol: str, history: Any) -> PriceMetrics:
         if high_52week is None:
             high_52week = _finite_number(close.iloc[-252:].max())
 
+        raw_as_of = history.index[-1]
+        if hasattr(raw_as_of, "date"):
+            as_of = raw_as_of.date()
+        else:
+            try:
+                as_of = date.fromisoformat(str(raw_as_of)[:10])
+            except ValueError:
+                as_of = None
         return PriceMetrics(
             symbol=symbol,
             price=latest,
@@ -93,6 +104,7 @@ def price_metrics_from_history(symbol: str, history: Any) -> PriceMetrics:
             week_change_pct=week_change,
             moving_average_200=moving_average,
             high_52week=high_52week,
+            as_of=as_of,
         )
     except Exception as exc:
         return PriceMetrics(symbol=symbol, error=str(exc)[:240])
@@ -151,16 +163,96 @@ def _business_from_info(symbol: str, info: dict[str, Any]) -> BusinessMetrics:
     )
 
 
+def parse_top_holdings(frame: Any) -> dict[str, float] | None:
+    """Convert yfinance fund holdings rows to ticker -> percent weight."""
+    if frame is None or getattr(frame, "empty", True):
+        return None
+    parsed: dict[str, float] = {}
+    for _, row in frame.iterrows():
+        raw_symbol = row.get("symbol")
+        if not raw_symbol and isinstance(row.name, str):
+            raw_symbol = row.name
+        symbol = str(raw_symbol or "").strip().upper()
+        # yfinance exposes this as "Holding Percent" in funds_data.top_holdings.
+        # Keep the camelCase spelling as a compatibility fallback for older
+        # yfinance versions and lightweight provider adapters.
+        weight = _finite_number(row.get("Holding Percent"))
+        if weight is None:
+            weight = _finite_number(row.get("holdingPercent"))
+        if symbol and weight is not None and weight > 0:
+            # Yahoo's fund holdings feed reports fractions (for example 0.08).
+            parsed[symbol] = weight * 100
+    return parsed or None
+
+
+def parse_next_earnings_date(calendar: Any, *, today: date | None = None) -> date | None:
+    """Accept Yahoo calendar's dict, list or DataFrame-like shape, skipping past dates."""
+    values: list[Any] = []
+    if isinstance(calendar, dict):
+        for key in ("Earnings Date", "EarningsDate"):
+            raw = calendar.get(key)
+            if isinstance(raw, (list, tuple)):
+                values.extend(raw)
+            elif raw is not None:
+                values.append(raw)
+    elif calendar is not None:
+        try:
+            index = getattr(calendar, "index", [])
+            if "Earnings Date" in index:
+                raw = calendar.loc["Earnings Date"]
+                values.extend(list(raw) if hasattr(raw, "__iter__") and not isinstance(raw, str) else [raw])
+        except Exception:
+            return None
+    cutoff = today or date.today()
+    candidates: list[date] = []
+    for value in values:
+        if hasattr(value, "date"):
+            candidate = value.date()
+        else:
+            try:
+                candidate = date.fromisoformat(str(value)[:10])
+            except ValueError:
+                continue
+        if candidate >= cutoff:
+            candidates.append(candidate)
+    return min(candidates) if candidates else None
+
+
+def _optional_business_data(ticker: Any) -> tuple[dict[str, float] | None, date | None]:
+    """Read best-effort ETF top holdings and the next upcoming earnings date."""
+    top_holdings: dict[str, float] | None = None
+    earnings_date: date | None = None
+    try:
+        top_holdings = parse_top_holdings(ticker.funds_data.top_holdings)
+    except Exception:
+        pass
+    try:
+        earnings_date = parse_next_earnings_date(ticker.calendar)
+    except Exception:
+        pass
+    return top_holdings, earnings_date
+
+
 def _read_cache(path: Path) -> tuple[datetime | None, dict[str, BusinessMetrics]]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
+        # Bump this whenever the business-metric fields or their interpretation
+        # changes so older caches do not hide newly supported ETF/earnings data.
+        if data.get("schema_version") != 2:
+            return None, {}
         fetched_at = datetime.fromisoformat(data["fetched_at"])
         if fetched_at.tzinfo is None:
             fetched_at = fetched_at.replace(tzinfo=timezone.utc)
-        entries = {
-            symbol: BusinessMetrics(**values)
-            for symbol, values in data.get("symbols", {}).items()
-        }
+        entries = {}
+        for symbol, values in data.get("symbols", {}).items():
+            values = dict(values)
+            raw_date = values.get("next_earnings_date")
+            if isinstance(raw_date, str):
+                try:
+                    values["next_earnings_date"] = date.fromisoformat(raw_date)
+                except ValueError:
+                    values["next_earnings_date"] = None
+            entries[symbol] = BusinessMetrics(**values)
         return fetched_at, entries
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
         return None, {}
@@ -168,9 +260,16 @@ def _read_cache(path: Path) -> tuple[datetime | None, dict[str, BusinessMetrics]
 
 def _write_cache(path: Path, fetched_at: datetime, values: dict[str, BusinessMetrics]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    serialized = {}
+    for key, value in sorted(values.items()):
+        row = asdict(value)
+        if row.get("next_earnings_date") is not None:
+            row["next_earnings_date"] = row["next_earnings_date"].isoformat()
+        serialized[key] = row
     payload = {
+        "schema_version": 2,
         "fetched_at": fetched_at.astimezone(timezone.utc).isoformat(),
-        "symbols": {key: asdict(value) for key, value in sorted(values.items())},
+        "symbols": serialized,
     }
     fd, tmp_name = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
     try:
@@ -213,15 +312,27 @@ def fetch_business_metrics(
     changed = not fresh
     for symbol in to_fetch:
         info: dict[str, Any] = {}
+        ticker: Any = None
         for attempt in range(2):
             try:
-                raw = factory(symbol).info
+                ticker = factory(symbol)
+                raw = ticker.info
                 info = raw if isinstance(raw, dict) else {}
                 break
             except Exception:
                 if attempt == 0:
                     sleep(0.5)
-        result[symbol] = _business_from_info(symbol, info)
+        metric = _business_from_info(symbol, info)
+        if ticker is not None:
+            holdings, earnings = _optional_business_data(ticker)
+            metric = BusinessMetrics(
+                **{
+                    **asdict(metric),
+                    "top_holdings": holdings,
+                    "next_earnings_date": earnings,
+                }
+            )
+        result[symbol] = metric
         changed = True
 
     if changed:
