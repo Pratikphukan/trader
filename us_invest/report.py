@@ -140,6 +140,9 @@ def build_report(
             history_rows,
             today=report_date,
         ) if history_available else None
+        next_earnings_date = business_metrics.next_earnings_date
+        if next_earnings_date is not None and next_earnings_date < report_date:
+            next_earnings_date = None
         rows.append(
             ReportRow(
                 symbol=symbol,
@@ -158,7 +161,7 @@ def build_report(
                 current_weight_pct=current_weight,
                 target_weight_pct=float(targets.get(symbol, 0.0)),
                 pe_history_status=status.text if status else "history unavailable",
-                next_earnings_date=business_metrics.next_earnings_date,
+                next_earnings_date=next_earnings_date,
             )
         )
         if price_metrics.price is None:

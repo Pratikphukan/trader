@@ -173,9 +173,15 @@ def parse_top_holdings(frame: Any) -> dict[str, float] | None:
         if not raw_symbol and isinstance(row.name, str):
             raw_symbol = row.name
         symbol = str(raw_symbol or "").strip().upper()
-        weight = _finite_number(row.get("holdingPercent"))
+        # yfinance exposes this as "Holding Percent" in funds_data.top_holdings.
+        # Keep the camelCase spelling as a compatibility fallback for older
+        # yfinance versions and lightweight provider adapters.
+        weight = _finite_number(row.get("Holding Percent"))
+        if weight is None:
+            weight = _finite_number(row.get("holdingPercent"))
         if symbol and weight is not None and weight > 0:
-            parsed[symbol] = weight * 100 if weight <= 1 else weight
+            # Yahoo's fund holdings feed reports fractions (for example 0.08).
+            parsed[symbol] = weight * 100
     return parsed or None
 
 
@@ -230,6 +236,10 @@ def _optional_business_data(ticker: Any) -> tuple[dict[str, float] | None, date 
 def _read_cache(path: Path) -> tuple[datetime | None, dict[str, BusinessMetrics]]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
+        # Bump this whenever the business-metric fields or their interpretation
+        # changes so older caches do not hide newly supported ETF/earnings data.
+        if data.get("schema_version") != 2:
+            return None, {}
         fetched_at = datetime.fromisoformat(data["fetched_at"])
         if fetched_at.tzinfo is None:
             fetched_at = fetched_at.replace(tzinfo=timezone.utc)
@@ -257,6 +267,7 @@ def _write_cache(path: Path, fetched_at: datetime, values: dict[str, BusinessMet
             row["next_earnings_date"] = row["next_earnings_date"].isoformat()
         serialized[key] = row
     payload = {
+        "schema_version": 2,
         "fetched_at": fetched_at.astimezone(timezone.utc).isoformat(),
         "symbols": serialized,
     }

@@ -84,7 +84,8 @@ def test_look_through_does_not_turn_missing_etf_data_into_zero():
 
 def test_optional_yahoo_data_parses_etf_holdings_and_earnings_shapes():
     holdings = pd.DataFrame(
-        {"symbol": ["MSFT", "NVDA"], "holdingPercent": [0.08, 0.04]}
+        {"Name": ["Microsoft", "NVIDIA"], "Holding Percent": [0.08, 0.04]},
+        index=pd.Index(["MSFT", "NVDA"], name="symbol"),
     )
     assert parse_top_holdings(holdings) == {"MSFT": 8.0, "NVDA": 4.0}
     today = date(2026, 12, 9)
@@ -115,7 +116,8 @@ def test_business_cache_persists_etf_holdings_and_earnings_date(tmp_path):
     class FakeTicker:
         info = {"forwardPE": 20, "quoteType": "ETF"}
         funds_data = type("Funds", (), {"top_holdings": pd.DataFrame(
-            {"symbol": ["MSFT"], "holdingPercent": [0.08]}
+            {"Name": ["Microsoft"], "Holding Percent": [0.08]},
+            index=pd.Index(["MSFT"], name="symbol"),
         )})()
         calendar = {"Earnings Date": ["2030-01-02"]}
 
@@ -131,6 +133,31 @@ def test_business_cache_persists_etf_holdings_and_earnings_date(tmp_path):
     assert first["SPY"].top_holdings == {"MSFT": 8.0}
     assert second["SPY"].next_earnings_date == date(2030, 1, 2)
     assert second == first and second_fetched_at == fetched_at
+
+
+def test_legacy_business_cache_is_refreshed_for_new_optional_metrics(tmp_path):
+    cache = tmp_path / "business.json"
+    cache.write_text(json.dumps({
+        "fetched_at": "2026-12-09T00:00:00+00:00",
+        "symbols": {"SPY": {"symbol": "SPY", "forward_pe": 20, "is_etf": True}},
+    }))
+
+    class FakeTicker:
+        info = {"forwardPE": 20, "quoteType": "ETF"}
+        funds_data = type("Funds", (), {"top_holdings": pd.DataFrame(
+            {"Name": ["Microsoft"], "Holding Percent": [0.08]},
+            index=pd.Index(["MSFT"], name="symbol"),
+        )})()
+        calendar = {"Earnings Date": ["2026-12-20"]}
+
+    calls = []
+    metrics, _fetched_at = fetch_business_metrics(
+        ["SPY"], cache, now=pd.Timestamp("2026-12-09", tz="UTC").to_pydatetime(),
+        ticker_factory=lambda symbol: (calls.append(symbol) or FakeTicker()), sleep=lambda _seconds: None,
+    )
+    assert calls == ["SPY"]
+    assert metrics["SPY"].top_holdings == {"MSFT": 8.0}
+    assert metrics["SPY"].next_earnings_date == date(2026, 12, 20)
 
 
 def test_sheet_parsers_accept_clean_rows_and_build_synthetic_holdings_date():
@@ -181,6 +208,17 @@ def test_holdings_and_settings_reject_negative_shares_and_blank_numbers():
         parse_settings([["key", "value"], ["cash_usd", ""], ["monthly_budget_usd", "1"]])
 
 
+def test_settings_accept_google_sheets_date_serial():
+    serial = (date(2026, 12, 9) - date(1899, 12, 30)).days
+    _cash, _budget, _settings, updated = parse_settings([
+        ["key", "value"],
+        ["cash_usd", "0"],
+        ["monthly_budget_usd", "1"],
+        ["holdings_updated_on", str(serial)],
+    ])
+    assert updated == date(2026, 12, 9)
+
+
 def test_report_shows_price_date_inr_exposure_earnings_and_grouped_flags():
     today = date(2026, 12, 9)
     history = [
@@ -188,17 +226,19 @@ def test_report_shows_price_date_inr_exposure_earnings_and_grouped_flags():
         for days in range(1, 61)
     ]
     report = build_report(
-        {"SPY": 50, "MSFT": 40, "CASH": 10},
+        {"SPY": 50, "MSFT": 40, "OLD": 0, "CASH": 10},
         {"cash_usd": 0, "positions": {"SPY": 2, "MSFT": 2}, "trades": [{"date": today.isoformat()}]},
         50,
         Settings(),
         {
             "SPY": PriceMetrics("SPY", 100, as_of=today),
             "MSFT": PriceMetrics("MSFT", 100, as_of=today),
+            "OLD": PriceMetrics("OLD", 50, as_of=today),
         },
         {
             "SPY": BusinessMetrics("SPY", is_etf=True, top_holdings={"MSFT": 5}),
             "MSFT": BusinessMetrics("MSFT", forward_pe=14, next_earnings_date=today + timedelta(days=7)),
+            "OLD": BusinessMetrics("OLD", next_earnings_date=today - timedelta(days=1)),
         },
         18,
         today=today,
@@ -210,6 +250,7 @@ def test_report_shows_price_date_inr_exposure_earnings_and_grouped_flags():
     text = render_text(report)
     html = render_html(report)
     row = next(row for row in report.rows if row.symbol == "MSFT")
+    expired_earnings_row = next(row for row in report.rows if row.symbol == "OLD")
 
     assert report.prices_as_of == today
     assert report.total_value_inr == 33_600
@@ -217,6 +258,7 @@ def test_report_shows_price_date_inr_exposure_earnings_and_grouped_flags():
     assert row.pe_history_status.startswith("14.0, 40% above")
     assert any(flag.key == "pe_high:MSFT" for flag in report.flag_changes.new)
     assert any(flag.key == "earnings_soon:MSFT" for flag in report.flag_changes.new)
+    assert expired_earnings_row.next_earnings_date is None
     assert "New since last run" in text and "Still active" in text and "Cleared" in text
     assert "Prices as of: 2026-12-09" in text and "Portfolio value in INR" in text
     assert "At least incl. ETFs" in html and "Earnings" in html
@@ -287,7 +329,7 @@ class FakeWorksheet:
         self.values = values or []
         self.book = None
 
-    def get_all_values(self):
+    def get_all_values(self, **_kwargs):
         return self.values
 
     def clear(self):
@@ -298,6 +340,13 @@ class FakeWorksheet:
 
     def append_row(self, row, value_input_option=None):
         self.values.append(row)
+
+    def update_cell(self, row, column, value):
+        while len(self.values) < row:
+            self.values.append([])
+        while len(self.values[row - 1]) < column:
+            self.values[row - 1].append("")
+        self.values[row - 1][column - 1] = value
 
     def update_title(self, title):
         if self.book is not None:
@@ -375,7 +424,10 @@ def test_sheet_init_refuses_existing_tab_data_without_force(tmp_path):
 
 def test_history_write_upserts_same_day_and_replaces_flags():
     book = FakeBook([
-        FakeWorksheet("PE_History", [HEADERS["PE_History"], ["2026-12-09", "MSFT", "10"]]),
+        FakeWorksheet("PE_History", [
+            [*HEADERS["PE_History"], "note"],
+            ["2026-12-09", "MSFT", "10", "keep this manual note"],
+        ]),
         FakeWorksheet("Flags_Last", [HEADERS["Flags_Last"], ["old", "old flag", "2026-12-08"]]),
         FakeWorksheet("Run_Log", [HEADERS["Run_Log"]]),
     ])
@@ -384,9 +436,33 @@ def test_history_write_upserts_same_day_and_replaces_flags():
     for _ in range(2):
         write_report_history(client, "sheet", date(2026, 12, 9), {"MSFT": metric}, (Flag("new", "new flag"),), "quality")
 
-    assert book.tabs["PE_History"].values.count(["2026-12-09", "MSFT", "12"]) == 1
+    assert book.tabs["PE_History"].values == [
+        [*HEADERS["PE_History"], "note"],
+        ["2026-12-09", "MSFT", "12", "keep this manual note"],
+    ]
     assert book.tabs["Flags_Last"].values[1] == ["new", "new flag", "2026-12-09"]
     assert len(book.tabs["Run_Log"].values) == 3
+
+
+def test_failed_pe_history_cell_write_keeps_existing_history():
+    original = [HEADERS["PE_History"], ["2026-12-09", "MSFT", "10"]]
+
+    class FailingWorksheet(FakeWorksheet):
+        def update_cell(self, _row, _column, _value):
+            raise RuntimeError("simulated Sheets write failure")
+
+    book = FakeBook([
+        FailingWorksheet("PE_History", [row[:] for row in original]),
+        FakeWorksheet("Flags_Last", [HEADERS["Flags_Last"]]),
+        FakeWorksheet("Run_Log", [HEADERS["Run_Log"]]),
+    ])
+    with pytest.raises(SheetDataError, match="report email was already sent"):
+        write_report_history(
+            FakeClient(book), "sheet", date(2026, 12, 9),
+            {"MSFT": BusinessMetrics("MSFT", forward_pe=12)},
+            (Flag("new", "new flag"),), "quality",
+        )
+    assert book.tabs["PE_History"].values == original
 
 
 def test_google_sheet_client_errors_do_not_echo_credentials(monkeypatch):

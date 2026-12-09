@@ -5,7 +5,7 @@ import json
 import math
 import os
 from dataclasses import asdict
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +42,40 @@ def _columns(tab: str, rows: list[list[Any]], required: list[str]) -> dict[str, 
 
 def _cell(row: list[Any], index: int) -> str:
     return str(row[index]).strip() if index < len(row) and row[index] is not None else ""
+
+
+def _parse_sheet_date(value: Any) -> date | None:
+    """Parse ISO dates and Google Sheets' unformatted date serials."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+
+    raw = str(value).strip()
+    try:
+        return date.fromisoformat(raw[:10])
+    except ValueError:
+        pass
+
+    # Sheets returns date-formatted cells as serial numbers when read with
+    # UNFORMATTED_VALUE. Its epoch is 1899-12-30; fractions represent time.
+    try:
+        serial = float(raw)
+        if 1 <= serial <= 100000:
+            return (datetime(1899, 12, 30) + timedelta(days=serial)).date()
+    except (ValueError, OverflowError):
+        pass
+
+    # Accept common strings as a fallback for manually supplied values and
+    # fake clients that do not implement UNFORMATTED_VALUE.
+    for pattern in ("%m/%d/%Y", "%d/%m/%Y", "%b %d, %Y", "%d %b %Y"):
+        try:
+            return datetime.strptime(raw, pattern).date()
+        except ValueError:
+            continue
+    raise ValueError("expected an ISO date, Google Sheets date, or common date string")
 
 
 def _number(tab: str, row_number: int, field: str, value: str) -> float:
@@ -141,10 +175,10 @@ def parse_settings(rows: list[list[Any]]) -> tuple[float, float, Settings, date 
     raw_updated = values.get("holdings_updated_on", "")
     if raw_updated:
         try:
-            updated = date.fromisoformat(raw_updated[:10])
+            updated = _parse_sheet_date(raw_updated)
         except ValueError as exc:
             raise SheetDataError(
-                f"Settings row {values_row(rows, columns, 'holdings_updated_on')} field holdings_updated_on: expected YYYY-MM-DD."
+                f"Settings row {values_row(rows, columns, 'holdings_updated_on')} field holdings_updated_on: {exc}."
             ) from exc
     return cash, budget, Settings(**parsed_settings), updated
 
@@ -199,7 +233,10 @@ def _open(client: Any, sheet_id: str):
 def read_inputs(client: Any, sheet_id: str):
     book = _open(client, sheet_id)
     try:
-        rows = [book.worksheet(name).get_all_values() for name in ("Targets", "Holdings", "Settings")]
+        rows = [
+            book.worksheet(name).get_all_values(value_render_option="UNFORMATTED_VALUE")
+            for name in ("Targets", "Holdings", "Settings")
+        ]
     except Exception as exc:
         raise SheetDataError("Could not read Targets, Holdings, or Settings tab; check tab names and sharing.") from None
     return parse_inputs(*rows)
@@ -248,34 +285,53 @@ def write_report_history(
     data_quality: str,
 ) -> None:
     """Persist history only after email send succeeds."""
-    book = _open(client, sheet_id)
-    pe_sheet = book.worksheet("PE_History")
-    current = pe_sheet.get_all_values()
-    columns = _columns("PE_History", current, ["date", "symbol", "forward_pe"])
-    key_to_row: dict[tuple[str, str], list[str]] = {}
-    for row in current[1:]:
-        day = _cell(row, columns["date"])
-        symbol = _cell(row, columns["symbol"]).upper()
-        if day and symbol:
-            key_to_row[(day, symbol)] = [day, symbol, _cell(row, columns["forward_pe"])]
-    for symbol, metric in business.items():
-        if metric.is_etf or metric.forward_pe is None:
-            continue
-        key_to_row[(run_date.isoformat(), symbol.upper())] = [
-            run_date.isoformat(), symbol.upper(), str(metric.forward_pe)
-        ]
-    _write_rows(pe_sheet, [HEADERS["PE_History"], *[key_to_row[key] for key in sorted(key_to_row)]])
+    try:
+        book = _open(client, sheet_id)
+        pe_sheet = book.worksheet("PE_History")
+        current = pe_sheet.get_all_values()
+        columns = _columns("PE_History", current, ["date", "symbol", "forward_pe"])
+        width = max(len(current[0]), max(columns.values()) + 1)
+        rows_by_key: dict[tuple[str, str], int] = {}
+        for row_number, row in enumerate(current[1:], start=2):
+            day = _cell(row, columns["date"])
+            symbol = _cell(row, columns["symbol"]).upper()
+            if day and symbol:
+                rows_by_key[(day, symbol)] = row_number
 
-    flags_sheet = book.worksheet("Flags_Last")
-    _write_rows(
-        flags_sheet,
-        [HEADERS["Flags_Last"], *[[flag.key, flag.text, run_date.isoformat()] for flag in flags if flag.key != "nothing_needs_attention"]],
-    )
-    log_sheet = book.worksheet("Run_Log")
-    log_sheet.append_row(
-        [run_date.isoformat(), str(sum(f.key != "nothing_needs_attention" for f in flags)), data_quality, "true"],
-        value_input_option="RAW",
-    )
+        for symbol, metric in business.items():
+            if metric.is_etf or metric.forward_pe is None:
+                continue
+            key = (run_date.isoformat(), symbol.upper())
+            value = str(metric.forward_pe)
+            row_number = rows_by_key.get(key)
+            if row_number is not None:
+                # Update only the P/E cell; preserve other columns and notes.
+                pe_sheet.update_cell(row_number, columns["forward_pe"] + 1, value)
+            else:
+                row = [""] * width
+                row[columns["date"]] = key[0]
+                row[columns["symbol"]] = key[1]
+                row[columns["forward_pe"]] = value
+                pe_sheet.append_row(row, value_input_option="RAW")
+                rows_by_key[key] = len(current) + 1
+                current.append(row)
+
+        flags_sheet = book.worksheet("Flags_Last")
+        _write_rows(
+            flags_sheet,
+            [HEADERS["Flags_Last"], *[[flag.key, flag.text, run_date.isoformat()] for flag in flags if flag.key != "nothing_needs_attention"]],
+        )
+        log_sheet = book.worksheet("Run_Log")
+        log_sheet.append_row(
+            [run_date.isoformat(), str(sum(f.key != "nothing_needs_attention" for f in flags)), data_quality, "true"],
+            value_input_option="RAW",
+        )
+    except SheetDataError:
+        raise
+    except Exception:
+        raise SheetDataError(
+            "Could not save report history to Google Sheets; the report email was already sent."
+        ) from None
 
 
 def _local_seed_rows(config_path: Path, holdings_path: Path) -> dict[str, list[list[Any]]]:
