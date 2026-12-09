@@ -18,9 +18,10 @@ from pathlib import Path
 from us_invest import storage
 from us_invest.plan import CASH, Plan, make_plan, portfolio_rows
 from us_invest.prices import fetch_quotes
-from us_invest.metrics import fetch_business_metrics, fetch_price_metrics
+from us_invest.metrics import PriceMetrics, fetch_business_metrics, fetch_price_metrics
 from us_invest.mailer import MailerError, send_report
 from us_invest.report import build_report, render_text
+from us_invest import sheet
 
 EXAMPLES = Path(__file__).parent / "examples"
 
@@ -103,16 +104,30 @@ def _daily_report(args: argparse.Namespace) -> int:
     if args.command == "email" and not args.dry_run and not all((sender, app_password, recipient)):
         raise MailerError("Set GMAIL_ADDRESS, GMAIL_APP_PASSWORD, and EMAIL_TO.")
 
-    config, holdings_path = _paths(args)
-    targets, monthly_budget, settings = storage.load_config(config)
-    holdings = storage.load_holdings(holdings_path)
+    sheet_id = os.getenv("GOOGLE_SHEET_ID", "").strip()
+    client = None
+    history: list[dict] = []
+    previous_flags = []
+    history_available = False
+    has_previous_run = False
+    if sheet_id:
+        client = sheet.build_google_client()
+        targets, monthly_budget, settings, holdings = sheet.read_inputs(client, sheet_id)
+        history, previous_flags, history_available, has_previous_run = sheet.read_report_history(client, sheet_id)
+        print("Source: Google Sheet.", file=sys.stderr)
+    else:
+        config, holdings_path = _paths(args)
+        targets, monthly_budget, settings = storage.load_config(config)
+        holdings = storage.load_holdings(holdings_path)
+        print("Source: local files.", file=sys.stderr)
     symbols = _symbols(targets, holdings)
-    all_metrics = fetch_price_metrics([*symbols, "^VIX"])
+    all_metrics = fetch_price_metrics([*symbols, "^VIX", "INR=X"])
     prices = {symbol: all_metrics.get(symbol) for symbol in symbols}
     if not any(metric is not None and metric.price is not None for metric in prices.values()):
         raise RuntimeError("No portfolio price data was available; Yahoo Finance may be unavailable.")
     vix_metric = all_metrics.get("^VIX")
     vix = vix_metric.price if vix_metric else None
+    inr_metric = all_metrics.get("INR=X")
 
     cache_path = Path(
         args.cache_path
@@ -128,11 +143,25 @@ def _daily_report(args: argparse.Namespace) -> int:
         business,
         vix,
         business_fetched_at=fetched_at,
+        history=history,
+        previous_flags=previous_flags,
+        has_previous_run=has_previous_run,
+        history_available=history_available,
+        inr_metrics=inr_metric,
     )
     if args.command == "check" or args.dry_run:
         print(render_text(report))
     if args.command == "email" and not args.dry_run:
         send_report(report, sender, app_password, recipient)
+        if client is not None:
+            sheet.write_report_history(
+                client,
+                sheet_id,
+                report.report_date,
+                business,
+                report.flags,
+                report.data_quality,
+            )
         print("Email sent.")
     elif args.command == "email":
         print("Dry run: no email was sent.")
@@ -155,6 +184,17 @@ def _record(args: argparse.Namespace) -> int:
     storage.save_holdings(holdings, data)
     sym = args.symbol.upper()
     print(f"Recorded. {sym}: {data['positions'][sym]:.4f} shares; cash ${data['cash_usd']:,.2f}")
+    return 0
+
+
+def _sheet_init(args: argparse.Namespace) -> int:
+    sheet_id = os.getenv("GOOGLE_SHEET_ID", "").strip()
+    if not sheet_id:
+        raise RuntimeError("Set GOOGLE_SHEET_ID before running `python -m us_invest sheet init`.")
+    config_path, holdings_path = _paths(args)
+    client = sheet.build_google_client()
+    sheet.init_sheet(client, sheet_id, config_path, holdings_path, force=args.force)
+    print("Initialized Google Sheet tabs from local portfolio files.")
     return 0
 
 
@@ -189,6 +229,12 @@ def build_parser() -> argparse.ArgumentParser:
     email.add_argument("--dry-run", action="store_true", help="Print the report without sending")
     email.add_argument("--cache-path", help="Business-metric cache file")
     email.set_defaults(handler=_daily_report)
+
+    sheet_parser = sub.add_parser("sheet", help="Manage the Google Sheets portfolio")
+    sheet_sub = sheet_parser.add_subparsers(dest="sheet_command", required=True)
+    sheet_init = sheet_sub.add_parser("init", help="Create or seed the six portfolio tabs")
+    sheet_init.add_argument("--force", action="store_true", help="Overwrite existing tab data")
+    sheet_init.set_defaults(handler=_sheet_init)
     return parser
 
 

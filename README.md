@@ -171,20 +171,62 @@ python -m us_invest email
 
 The dry run fetches and renders the report but sends no email.
 
-After this branch is merged to the default branch, GitHub Actions can send the
-report on weekdays at 21:30 UTC (03:00 IST the following morning). Add these
-repository Actions secrets:
+#### Google Sheet setup for the scheduled report
+
+The scheduled workflow reads your portfolio from one Google spreadsheet and
+stores report history there. It does not use Groww MCP or place trades.
+
+1. In Google Cloud Console, create or choose a project and enable the Google
+   Sheets API.
+2. Create a service account and a JSON key. Keep the key private. Share your
+   spreadsheet with the service account's `client_email` as an Editor. Share it
+   only with accounts that should see your holdings.
+3. Set the spreadsheet ID in your local shell and point to the downloaded key:
+
+   ```bash
+   export GOOGLE_SHEET_ID="the-id-between-/d/-and-/edit-in-the-sheet-url"
+   export GOOGLE_SERVICE_ACCOUNT_FILE="$HOME/Downloads/service-account.json"
+   python -m us_invest sheet init
+   ```
+
+   The command creates these six tabs and seeds the first three from your local
+   `data/us_invest/` files. It stops if a tab already has data. `--force` replaces
+   the contents of all six tabs, so use it only when you intend to reseed them.
+
+   | Tab | Columns | What it stores |
+   |---|---|---|
+   | `Targets` | `symbol`, `weight_pct` | Target percentages, including `CASH`; they must total 100. |
+   | `Holdings` | `symbol`, `shares` | Current share quantities. |
+   | `Settings` | `key`, `value` | `cash_usd`, `monthly_budget_usd`, `holdings_updated_on`, and optional plan settings. |
+   | `PE_History` | `date`, `symbol`, `forward_pe` | Daily forward P/E history. |
+   | `Flags_Last` | `key`, `text`, `run_date` | The previous successful report's active flags. |
+   | `Run_Log` | `run_date`, `flag_count`, `data_quality`, `sent` | A short log of successful sends. |
+
+   When editing holdings, update `holdings_updated_on` to the date you made the
+   change. Blank share or target cells are errors; enter `0` explicitly when
+   that is the intended value. Use plain numbers without `$` or commas.
+
+4. Add these repository **Settings → Secrets and variables → Actions** secrets:
 
 | Secret | Value |
 |---|---|
 | `GMAIL_ADDRESS` | Gmail sender address |
 | `GMAIL_APP_PASSWORD` | Gmail app password |
 | `EMAIL_TO` | Recipient address |
-| `US_INVEST_PORTFOLIO_YAML` | Contents of your `portfolio.yaml` |
-| `US_INVEST_HOLDINGS_JSON` | Contents of your `holdings.json` |
+| `GOOGLE_SHEET_ID` | ID from the spreadsheet URL |
+| `GOOGLE_SERVICE_ACCOUNT_JSON` | Entire service-account JSON key file contents |
 
-The workflow writes the portfolio inputs only to the temporary GitHub runner
-and does not print them. Keep the local files in `data/us_invest/` private and
-update the two portfolio secrets after recording a deposit or buy. GitHub may
-disable scheduled workflows after 60 days without repository activity; use
-Actions → US daily portfolio report → Run workflow to start it manually.
+The workflow reads and updates the spreadsheet and never prints credentials,
+holdings, or report contents to its logs. If the sheet cannot be read, the run
+fails; it does not fall back to old local or secret data. After adding the new
+secrets, run **Actions → US daily portfolio report → Run workflow** and confirm
+the email and history tabs are correct. Then delete the old
+`US_INVEST_PORTFOLIO_YAML` and `US_INVEST_HOLDINGS_JSON` secrets.
+
+The job runs weekdays at 21:30 UTC (03:00 IST the following morning). The
+local `record` and `deposit` commands still update `data/us_invest/holdings.json`
+only. When the sheet is configured, it is the source used for the report, so
+reflect those trades in the `Holdings` tab and update `holdings_updated_on`.
+`GOOGLE_SERVICE_ACCOUNT_FILE` is for local runs; do not commit the key file.
+Rotate it by creating a new key, updating the GitHub secret, and revoking the
+old key in Google Cloud.
