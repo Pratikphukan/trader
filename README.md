@@ -152,8 +152,10 @@ python -m us_invest check
 python -m us_invest email --dry-run
 ```
 
-The report shows portfolio weights, daily and weekly changes, the 200-day
-average, 52-week drawdown, available business metrics, VIX, attention flags,
+The report shows portfolio weights, daily and weekly changes, 50-day and
+200-day average values and distance from each, 52-week drawdown, analyst target price and
+implied upside, recent EPS surprises, VIX level and daily change, and the US
+10-year yield. It also includes available business metrics, attention flags,
 and the **unchanged output of the monthly plan**. A weekly-jump flag repeats
 the plan's existing “Wait” rule. The report never changes holdings or places
 orders. Yahoo Finance is an unofficial source; missing or stale data is shown

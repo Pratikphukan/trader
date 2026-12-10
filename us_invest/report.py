@@ -7,7 +7,7 @@ from datetime import date, datetime
 from collections import Counter
 
 from us_invest.history import Flag, FlagChanges, diff_flags, look_through_weights, pe_status
-from us_invest.metrics import BusinessMetrics, PriceMetrics
+from us_invest.metrics import BusinessMetrics, EarningsSurprise, PriceMetrics
 from us_invest.plan import CASH, Plan, Quote, Settings, make_plan
 
 
@@ -31,6 +31,12 @@ class ReportRow:
     look_through_weight_pct: float | None = None
     pe_history_status: str = "history unavailable"
     next_earnings_date: date | None = None
+    moving_average_50: float | None = None
+    distance_to_50d_pct: float | None = None
+    distance_to_200d_pct: float | None = None
+    analyst_target_price: float | None = None
+    analyst_target_upside_pct: float | None = None
+    earnings_surprises: tuple[EarningsSurprise, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -52,12 +58,22 @@ class PortfolioReport:
     usd_inr_rate: float | None = None
     usd_inr_change_pct: float | None = None
     history_available: bool = True
+    vix_change: float | None = None
+    vix_change_pct: float | None = None
+    ten_year_yield: float | None = None
+    ten_year_yield_change: float | None = None
 
 
 def _pct_from_high(price: float | None, high: float | None) -> float | None:
     if price is None or high is None or high <= 0:
         return None
     return (price / high - 1) * 100
+
+
+def _pct_from_average(price: float | None, average: float | None) -> float | None:
+    if price is None or average is None or average <= 0:
+        return None
+    return (price / average - 1) * 100
 
 
 def _parse_trade_date(trades: list[dict]) -> date | None:
@@ -91,6 +107,8 @@ def build_report(
     has_previous_run: bool = False,
     history_available: bool = True,
     inr_metrics: PriceMetrics | None = None,
+    vix_metrics: PriceMetrics | None = None,
+    ten_year_metrics: PriceMetrics | None = None,
 ) -> PortfolioReport:
     """Build rows and flags without writing holdings or changing plan decisions."""
     report_date = today or date.today()
@@ -133,6 +151,14 @@ def build_report(
             else (0.0 if current_value == 0 and total_value == 0 else None)
         )
         drawdown = _pct_from_high(price_metrics.price, price_metrics.high_52week)
+        distance_to_50d_pct = _pct_from_average(price_metrics.price, price_metrics.moving_average_50)
+        distance_to_200d_pct = _pct_from_average(price_metrics.price, price_metrics.moving_average_200)
+        target_price = business_metrics.analyst_target_price
+        target_upside = (
+            (target_price / price_metrics.price - 1) * 100
+            if target_price is not None and price_metrics.price is not None and price_metrics.price > 0
+            else None
+        )
         status = pe_status(
             symbol,
             business_metrics.forward_pe,
@@ -162,6 +188,12 @@ def build_report(
                 target_weight_pct=float(targets.get(symbol, 0.0)),
                 pe_history_status=status.text if status else "history unavailable",
                 next_earnings_date=next_earnings_date,
+                moving_average_50=price_metrics.moving_average_50,
+                distance_to_50d_pct=distance_to_50d_pct,
+                distance_to_200d_pct=distance_to_200d_pct,
+                analyst_target_price=target_price,
+                analyst_target_upside_pct=target_upside,
+                earnings_surprises=business_metrics.earnings_surprises,
             )
         )
         if price_metrics.price is None:
@@ -263,19 +295,25 @@ def build_report(
         business_metric = business.get(row.symbol, BusinessMetrics(row.symbol))
         missing_fields += sum(value is None for value in (
             metric.price, metric.day_change_pct, metric.week_change_pct,
-            metric.moving_average_200, metric.high_52week,
+            metric.moving_average_50, metric.moving_average_200, metric.high_52week,
         ))
         if not business_metric.is_etf:
             missing_fields += sum(value is None for value in (
                 business_metric.forward_pe, business_metric.revenue_growth_pct,
                 business_metric.profit_margin_pct, business_metric.debt_to_equity,
+                business_metric.analyst_target_price,
             ))
         missing_fields += int(row.look_through_weight_pct is None)
         missing_fields += int(row.next_earnings_date is None)
+        missing_fields += int(not row.earnings_surprises)
         missing_fields += int(row.pe_history_status in {"data missing", "history unavailable"})
     missing_fields += int(prices_as_of is None)
     missing_fields += int(inr_metrics is None or inr_metrics.price is None)
     missing_fields += int(vix is None)
+    missing_fields += int(vix_metrics is None or vix_metrics.day_change is None)
+    missing_fields += int(vix_metrics is None or vix_metrics.day_change_pct is None)
+    missing_fields += int(ten_year_metrics is None or ten_year_metrics.price is None)
+    missing_fields += int(ten_year_metrics is None or ten_year_metrics.day_change is None)
     price_count = sum(1 for symbol in symbols if prices.get(symbol) and prices[symbol].price is not None)
     business_count = sum(
         1 for symbol in symbols
@@ -283,6 +321,7 @@ def build_report(
             business[symbol].is_etf or any(value is not None for value in (
                 business[symbol].forward_pe, business[symbol].revenue_growth_pct,
                 business[symbol].profit_margin_pct, business[symbol].debt_to_equity,
+                business[symbol].analyst_target_price,
             ))
         )
     )
@@ -315,6 +354,10 @@ def build_report(
         usd_inr_rate=usd_inr_rate,
         usd_inr_change_pct=usd_inr_change,
         history_available=history_available,
+        vix_change=vix_metrics.day_change if vix_metrics else None,
+        vix_change_pct=vix_metrics.day_change_pct if vix_metrics else None,
+        ten_year_yield=ten_year_metrics.price if ten_year_metrics else None,
+        ten_year_yield_change=ten_year_metrics.day_change if ten_year_metrics else None,
     )
 
 
@@ -322,13 +365,64 @@ def _fmt_number(value: float | None, digits: int = 2, suffix: str = "") -> str:
     return "data missing" if value is None else f"{value:,.{digits}f}{suffix}"
 
 
+def _fmt_average(average: float | None, distance_pct: float | None) -> str:
+    if average is None:
+        return "data missing"
+    distance = _fmt_number(distance_pct, 1, "%")
+    if distance_pct is not None and distance_pct > 0:
+        distance = f"+{distance}"
+    return f"${average:,.2f} ({distance})"
+
+
+def _fmt_target(price: float | None, upside_pct: float | None) -> str:
+    if price is None:
+        return "data missing"
+    upside = _fmt_number(upside_pct, 1, "%")
+    if upside_pct is not None and upside_pct > 0:
+        upside = f"+{upside}"
+    return f"${price:,.2f} ({upside})"
+
+
+def _fmt_surprise(value: float | None) -> str:
+    if value is None:
+        return "data missing"
+    return f"{value:+.1f}%"
+
+
+def _market_summary(report: PortfolioReport) -> str:
+    vix_change = _fmt_number(report.vix_change, 2, " pts")
+    if report.vix_change is not None and report.vix_change > 0:
+        vix_change = f"+{vix_change}"
+    vix_pct = _fmt_number(report.vix_change_pct, 1, "%")
+    if report.vix_change_pct is not None and report.vix_change_pct > 0:
+        vix_pct = f"+{vix_pct}"
+    yield_change = _fmt_number(report.ten_year_yield_change, 2, " pp")
+    if report.ten_year_yield_change is not None and report.ten_year_yield_change > 0:
+        yield_change = f"+{yield_change}"
+    return (
+        f"Market: VIX {_fmt_number(report.vix, 2)} ({vix_change}, {vix_pct}); "
+        f"US 10-year yield {_fmt_number(report.ten_year_yield, 2, '%')} ({yield_change})"
+    )
+
+
+def _earnings_surprise_text(row: ReportRow, surprise: EarningsSurprise) -> str:
+    actual = _fmt_number(surprise.reported_eps, 2, "$")
+    estimate = _fmt_number(surprise.eps_estimate, 2, "$")
+    return (
+        f"{row.symbol} — {surprise.date.isoformat()}: actual EPS {actual}; "
+        f"estimate {estimate}; surprise {_fmt_surprise(surprise.surprise_pct)}"
+    )
+
+
 def _metric_cells(row: ReportRow) -> list[str]:
     return [
         _fmt_number(row.price, 2, "$"),
         _fmt_number(row.day_change_pct, 1, "%"),
         _fmt_number(row.week_change_pct, 1, "%"),
-        _fmt_number(row.moving_average_200, 2, "$"),
+        _fmt_average(row.moving_average_50, row.distance_to_50d_pct),
+        _fmt_average(row.moving_average_200, row.distance_to_200d_pct),
         _fmt_number(row.drawdown_pct, 1, "%"),
+        _fmt_target(row.analyst_target_price, row.analyst_target_upside_pct),
         "ETF" if row.is_etf else _fmt_number(row.forward_pe, 1),
         "ETF" if row.is_etf else _fmt_number(row.revenue_growth_pct, 1, "%"),
         "ETF" if row.is_etf else _fmt_number(row.profit_margin_pct, 1, "%"),
@@ -345,7 +439,7 @@ def render_text(report: PortfolioReport) -> str:
     lines = [
         f"US portfolio daily report — {report.report_date.isoformat()}",
         f"Portfolio value: {_fmt_number(report.total_value_usd, 2, '$')}",
-        f"VIX: {_fmt_number(report.vix, 2)}",
+        _market_summary(report),
         f"Prices as of: {report.prices_as_of.isoformat() if report.prices_as_of else 'data missing'}",
         f"Data quality: {report.data_quality or 'data missing'}",
         "",
@@ -367,11 +461,18 @@ def render_text(report: PortfolioReport) -> str:
         lines.append("- None.")
     lines.append("")
     lines.append(
-        "Symbol | Price | Day | Week | 200d avg | From 52w high | Forward P/E | "
+        "Symbol | Price | Day | Week | 50d avg / distance | 200d avg / distance | From 52w high | Analyst target / upside | Forward P/E | "
         "Revenue growth | Profit margin | Debt/equity | Actual weight | Target weight | At least incl. ETFs | P/E history | Earnings"
     )
     for row in report.rows:
         lines.append(row.symbol + " | " + " | ".join(_metric_cells(row)))
+    lines.append("")
+    lines.append("Recent earnings EPS surprises:")
+    for row in report.rows:
+        if row.earnings_surprises:
+            lines.extend(f"- {_earnings_surprise_text(row, item)}" for item in row.earnings_surprises)
+        else:
+            lines.append(f"- {row.symbol}: data missing")
     lines.append("")
     updated = report.holdings_last_updated.isoformat() if report.holdings_last_updated else "unknown"
     lines.append(f"Holdings last updated: {updated}")
@@ -425,8 +526,8 @@ def render_html(report: PortfolioReport) -> str:
         + group("Cleared", [flag.text for flag in report.flag_changes.cleared])
     )
     headers = [
-        "Symbol", "Price", "Day", "Week", "200d avg", "From 52w high",
-        "Forward P/E", "Revenue growth", "Profit margin", "Debt/equity",
+        "Symbol", "Price", "Day", "Week", "50d avg / distance", "200d avg / distance", "From 52w high",
+        "Analyst target / upside", "Forward P/E", "Revenue growth", "Profit margin", "Debt/equity",
         "Actual weight", "Target weight", "At least incl. ETFs", "P/E history", "Earnings",
     ]
     header_html = "".join(f"<th>{html.escape(item)}</th>" for item in headers)
@@ -454,11 +555,21 @@ def render_html(report: PortfolioReport) -> str:
     holdings_date = (
         report.holdings_last_updated.isoformat() if report.holdings_last_updated else "unknown"
     )
+    earnings_surprise_items = [
+        _earnings_surprise_text(row, item)
+        for row in report.rows
+        for item in (row.earnings_surprises or ())
+    ]
+    if not earnings_surprise_items:
+        earnings_surprise_items = ["No earnings surprise history was available."]
+    earnings_surprise_html = "".join(
+        f"<li>{html.escape(item)}</li>" for item in earnings_surprise_items
+    )
     return f"""<!doctype html>
 <html><body>
 <h1>US portfolio daily report — {report.report_date.isoformat()}</h1>
 <p>Portfolio value: {html.escape(_fmt_number(report.total_value_usd, 2, '$'))}<br>
-VIX: {html.escape(_fmt_number(report.vix, 2))}<br>
+ {html.escape(_market_summary(report))}<br>
 Prices as of: {html.escape(report.prices_as_of.isoformat() if report.prices_as_of else 'data missing')}<br>
 Data quality: {html.escape(report.data_quality or 'data missing')}<br>
 Portfolio value in INR: {html.escape(_fmt_number(report.total_value_inr, 2, ' INR'))} (USD/INR {html.escape(_fmt_number(report.usd_inr_rate, 2))}; recent change {html.escape(_fmt_number(report.usd_inr_change_pct, 1, '%'))})<br>
@@ -471,6 +582,7 @@ Business metrics cache age: {html.escape(_fmt_number(report.business_metrics_age
 <h2>Portfolio metrics</h2>
 <table border="1" cellpadding="4" cellspacing="0"><thead><tr>{header_html}</tr></thead>
 <tbody>{''.join(row_html)}</tbody></table>
+<h2>Recent earnings EPS surprises</h2><ul>{earnings_surprise_html}</ul>
 <h2>This month's existing plan</h2><ul>{plan_html}</ul>
 <p>This is a rule-based portfolio report, not financial advice. The report never places orders.</p>
 </body></html>"""
