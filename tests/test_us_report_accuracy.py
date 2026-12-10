@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import date, timedelta
 
 import pandas as pd
@@ -9,9 +10,11 @@ import pytest
 from us_invest.history import Flag, diff_flags, look_through_weights, pe_status
 from us_invest.metrics import (
     BusinessMetrics,
+    EarningsSurprise,
     PriceMetrics,
     _optional_business_data,
     fetch_business_metrics,
+    parse_earnings_surprises,
     parse_next_earnings_date,
     parse_top_holdings,
     price_metrics_from_history,
@@ -97,6 +100,30 @@ def test_optional_yahoo_data_parses_etf_holdings_and_earnings_shapes():
     assert parse_next_earnings_date({}, today=today) is None
 
 
+def test_parse_earnings_surprises_keeps_latest_four_reported_results():
+    frame = pd.DataFrame(
+        {
+            "EPS Estimate": [1.0, 2.0, 1.8, 1.6, 1.4, 1.2, 1.0],
+            "Reported EPS": [None, 2.2, 1.7, 1.8, 1.3, 1.1, 0.9],
+            "Surprise (%)": [None, 10.0, -5.56, 12.5, -7.14, -8.33, -10.0],
+        },
+        index=pd.to_datetime([
+            "2026-12-20", "2026-10-20", "2026-07-20", "2026-04-20",
+            "2026-01-20", "2025-10-20", "2025-07-20",
+        ]),
+    )
+
+    results = parse_earnings_surprises(frame)
+
+    assert results is not None
+    assert [item.date for item in results] == [
+        date(2026, 10, 20), date(2026, 7, 20), date(2026, 4, 20), date(2026, 1, 20),
+    ]
+    assert results[0].eps_estimate == 2.0
+    assert results[0].reported_eps == 2.2
+    assert results[0].surprise_pct == 10.0
+
+
 def test_optional_yahoo_fetch_failures_do_not_escape():
     class BrokenTicker:
         @property
@@ -133,6 +160,45 @@ def test_business_cache_persists_etf_holdings_and_earnings_date(tmp_path):
     assert first["SPY"].top_holdings == {"MSFT": 8.0}
     assert second["SPY"].next_earnings_date == date(2030, 1, 2)
     assert second == first and second_fetched_at == fetched_at
+
+
+def test_business_cache_round_trips_analyst_target_and_earnings_surprises(tmp_path):
+    cache = tmp_path / "business.json"
+    earnings = pd.DataFrame(
+        {
+            "EPS Estimate": [2.0, 1.5],
+            "Reported EPS": [2.2, 1.4],
+            "Surprise (%)": [10.0, -6.67],
+        },
+        index=pd.to_datetime(["2026-10-20", "2026-07-20"]),
+    )
+
+    class FakeTicker:
+        info = {"targetMeanPrice": 140.0, "quoteType": "EQUITY"}
+
+        def get_earnings_dates(self, *, limit, offset):
+            assert limit == 4 and offset == 1
+            return earnings
+
+    now = pd.Timestamp("2026-12-09", tz="UTC").to_pydatetime()
+    first, _ = fetch_business_metrics(
+        ["MSFT"], cache, now=now,
+        ticker_factory=lambda _symbol: FakeTicker(), sleep=lambda _seconds: None,
+    )
+    second, _ = fetch_business_metrics(
+        ["MSFT"], cache, now=now + pd.Timedelta(days=1),
+        ticker_factory=lambda _symbol: (_ for _ in ()).throw(AssertionError("cache was ignored")),
+        sleep=lambda _seconds: None,
+    )
+
+    assert first["MSFT"].analyst_target_price == 140.0
+    assert first["MSFT"].earnings_surprises == (
+        EarningsSurprise(date(2026, 10, 20), 2.0, 2.2, 10.0),
+        EarningsSurprise(date(2026, 7, 20), 1.5, 1.4, -6.67),
+    )
+    assert second == first
+    cached = json.loads(cache.read_text())
+    assert cached["symbols"]["MSFT"]["earnings_surprises"][0]["date"] == "2026-10-20"
 
 
 def test_legacy_business_cache_is_refreshed_for_new_optional_metrics(tmp_path):
@@ -332,6 +398,69 @@ def test_data_quality_counts_missing_symbol_and_metric_and_inr_can_be_missing():
     assert "missing displayed fields" in report.data_quality
     assert "Portfolio value: data missing" in text
     assert "Portfolio value in INR: data missing" in text
+
+
+def test_data_quality_does_not_count_etf_earnings_as_missing():
+    today = date(2026, 12, 9)
+    report = build_report(
+        {"SPY": 100, "CASH": 0},
+        {"cash_usd": 0, "positions": {"SPY": 1}, "trades": []},
+        0,
+        Settings(),
+        {
+            "SPY": PriceMetrics(
+                "SPY", price=100, day_change_pct=0, week_change_pct=0,
+                moving_average_50=100, moving_average_200=100, high_52week=100,
+                as_of=today,
+            ),
+        },
+        {"SPY": BusinessMetrics("SPY", is_etf=True, top_holdings={"MSFT": 5})},
+        18,
+        today=today,
+        inr_metrics=PriceMetrics("INR=X", price=84, week_change_pct=0, as_of=today),
+        vix_metrics=PriceMetrics("^VIX", price=18, day_change=0, day_change_pct=0, as_of=today),
+        ten_year_metrics=PriceMetrics("^TNX", price=4.2, day_change=0, as_of=today),
+    )
+
+    assert "missing displayed fields: 0" in report.data_quality
+
+
+def test_new_market_and_stock_metrics_render_in_compact_email_tables():
+    today = date(2026, 12, 9)
+    surprise = EarningsSurprise(today - timedelta(days=30), 2.0, 2.2, 10.0)
+    report = build_report(
+        {"MSFT": 100},
+        {"cash_usd": 0, "positions": {"MSFT": 1}, "trades": []},
+        0,
+        Settings(),
+        {
+            "MSFT": PriceMetrics(
+                "MSFT", price=110, day_change_pct=1.0, week_change_pct=2.0,
+                moving_average_50=100, moving_average_200=120, high_52week=150,
+                as_of=today,
+            ),
+        },
+        {"MSFT": BusinessMetrics("MSFT", analyst_target_price=132, earnings_surprises=(surprise,))},
+        20,
+        today=today,
+        inr_metrics=PriceMetrics("INR=X", price=84, week_change_pct=0, as_of=today),
+        vix_metrics=PriceMetrics("^VIX", price=20, day_change=1.2, day_change_pct=6.4, as_of=today),
+        ten_year_metrics=PriceMetrics("^TNX", price=4.2, day_change=0.04, as_of=today),
+    )
+
+    text = render_text(report)
+    rendered_html = render_html(report)
+    table_headers = re.findall(r"<thead><tr>(.*?)</tr></thead>", rendered_html)
+
+    assert "50d avg / distance" in text and "$100.00 (+10.0%)" in text
+    assert "$120.00 (-8.3%)" in text and "$132.00 (+20.0%)" in text
+    assert "VIX 20.00 (+1.20 pts, +6.4%)" in text
+    assert "US 10-year yield 4.20% (+0.04 pts)" in text
+    assert "actual EPS $2.20; estimate $2.00; surprise +10.0%" in text
+    assert len(table_headers) == 2
+    assert all(header.count("<th>") <= 6 for header in table_headers)
+    assert "Price, trend, and target metrics" in rendered_html
+    assert "Portfolio and business metrics" in rendered_html
 
 
 class FakeWorksheet:

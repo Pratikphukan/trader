@@ -70,7 +70,9 @@ def test_price_metrics_from_full_history():
 
     assert metric.price == 252
     assert metric.day_change_pct == pytest.approx((252 / 251 - 1) * 100)
+    assert metric.day_change == pytest.approx(1)
     assert metric.week_change_pct == pytest.approx((252 / 247 - 1) * 100)
+    assert metric.moving_average_50 == pytest.approx(sum(range(203, 253)) / 50)
     assert metric.moving_average_200 == pytest.approx(sum(range(53, 253)) / 200)
     assert metric.high_52week == 254
 

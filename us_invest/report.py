@@ -303,9 +303,9 @@ def build_report(
                 business_metric.profit_margin_pct, business_metric.debt_to_equity,
                 business_metric.analyst_target_price,
             ))
+            missing_fields += int(row.next_earnings_date is None)
+            missing_fields += int(not row.earnings_surprises)
         missing_fields += int(row.look_through_weight_pct is None)
-        missing_fields += int(row.next_earnings_date is None)
-        missing_fields += int(not row.earnings_surprises)
         missing_fields += int(row.pe_history_status in {"data missing", "history unavailable"})
     missing_fields += int(prices_as_of is None)
     missing_fields += int(inr_metrics is None or inr_metrics.price is None)
@@ -396,7 +396,7 @@ def _market_summary(report: PortfolioReport) -> str:
     vix_pct = _fmt_number(report.vix_change_pct, 1, "%")
     if report.vix_change_pct is not None and report.vix_change_pct > 0:
         vix_pct = f"+{vix_pct}"
-    yield_change = _fmt_number(report.ten_year_yield_change, 2, " pp")
+    yield_change = _fmt_number(report.ten_year_yield_change, 2, " pts")
     if report.ten_year_yield_change is not None and report.ten_year_yield_change > 0:
         yield_change = f"+{yield_change}"
     return (
@@ -406,8 +406,8 @@ def _market_summary(report: PortfolioReport) -> str:
 
 
 def _earnings_surprise_text(row: ReportRow, surprise: EarningsSurprise) -> str:
-    actual = _fmt_number(surprise.reported_eps, 2, "$")
-    estimate = _fmt_number(surprise.eps_estimate, 2, "$")
+    actual = f"${_fmt_number(surprise.reported_eps, 2)}"
+    estimate = f"${_fmt_number(surprise.eps_estimate, 2)}"
     return (
         f"{row.symbol} — {surprise.date.isoformat()}: actual EPS {actual}; "
         f"estimate {estimate}; surprise {_fmt_surprise(surprise.surprise_pct)}"
@@ -435,6 +435,27 @@ def _metric_cells(row: ReportRow) -> list[str]:
     ]
 
 
+def _trend_cells(row: ReportRow) -> list[str]:
+    cells = _metric_cells(row)
+    return [
+        row.symbol,
+        f"{cells[0]}; day {cells[1]}; week {cells[2]}",
+        cells[3],
+        cells[4],
+        cells[6],
+        cells[5],
+    ]
+
+
+def _portfolio_cells(row: ReportRow) -> list[str]:
+    cells = _metric_cells(row)
+    fundamentals = (
+        "ETF" if row.is_etf else
+        f"P/E {cells[7]}; growth {cells[8]}; margin {cells[9]}; debt/equity {cells[10]}"
+    )
+    return [row.symbol, f"{cells[11]} / {cells[12]}", cells[13], fundamentals, cells[14], cells[15]]
+
+
 def render_text(report: PortfolioReport) -> str:
     lines = [
         f"US portfolio daily report — {report.report_date.isoformat()}",
@@ -460,12 +481,15 @@ def render_text(report: PortfolioReport) -> str:
     if not report.flag_changes.cleared:
         lines.append("- None.")
     lines.append("")
-    lines.append(
-        "Symbol | Price | Day | Week | 50d avg / distance | 200d avg / distance | From 52w high | Analyst target / upside | Forward P/E | "
-        "Revenue growth | Profit margin | Debt/equity | Actual weight | Target weight | At least incl. ETFs | P/E history | Earnings"
-    )
+    lines.append("Price, trend, and target metrics:")
+    lines.append("Symbol | Price (day; week) | 50d avg / distance | 200d avg / distance | Analyst target / upside | From 52w high")
     for row in report.rows:
-        lines.append(row.symbol + " | " + " | ".join(_metric_cells(row)))
+        lines.append(" | ".join(_trend_cells(row)))
+    lines.append("")
+    lines.append("Portfolio and business metrics:")
+    lines.append("Symbol | Current / target weight | At least incl. ETFs | Fundamentals | P/E history | Next Earnings")
+    for row in report.rows:
+        lines.append(" | ".join(_portfolio_cells(row)))
     lines.append("")
     lines.append("Recent earnings EPS surprises:")
     for row in report.rows:
@@ -525,18 +549,27 @@ def render_html(report: PortfolioReport) -> str:
         + group("Still active", [flag.text for flag in report.flag_changes.continuing])
         + group("Cleared", [flag.text for flag in report.flag_changes.cleared])
     )
-    headers = [
-        "Symbol", "Price", "Day", "Week", "50d avg / distance", "200d avg / distance", "From 52w high",
-        "Analyst target / upside", "Forward P/E", "Revenue growth", "Profit margin", "Debt/equity",
-        "Actual weight", "Target weight", "At least incl. ETFs", "P/E history", "Earnings",
-    ]
-    header_html = "".join(f"<th>{html.escape(item)}</th>" for item in headers)
-    row_html = []
-    for row in report.rows:
-        cells = [row.symbol, *_metric_cells(row)]
-        row_html.append(
-            "<tr>" + "".join(f"<td>{html.escape(str(cell))}</td>" for cell in cells) + "</tr>"
+    def table_section(title: str, headers: list[str], rows: list[list[str]]) -> str:
+        header_html = "".join(f"<th>{html.escape(item)}</th>" for item in headers)
+        row_html = "".join(
+            "<tr>" + "".join(f"<td>{html.escape(cell)}</td>" for cell in cells) + "</tr>"
+            for cells in rows
         )
+        return (
+            f"<h3>{html.escape(title)}</h3><table border=\"1\" cellpadding=\"4\" cellspacing=\"0\">"
+            f"<thead><tr>{header_html}</tr></thead><tbody>{row_html}</tbody></table>"
+        )
+
+    trend_table = table_section(
+        "Price, trend, and target metrics",
+        ["Symbol", "Price (day; week)", "50d avg / distance", "200d avg / distance", "Analyst target / upside", "From 52w high"],
+        [_trend_cells(row) for row in report.rows],
+    )
+    portfolio_table = table_section(
+        "Portfolio and business metrics",
+        ["Symbol", "Current / target weight", "At least incl. ETFs", "Fundamentals", "P/E history", "Next Earnings"],
+        [_portfolio_cells(row) for row in report.rows],
+    )
     plan_items: list[str] = []
     if report.plan is None:
         plan_items.append(report.plan_error or "Plan could not be built.")
@@ -580,8 +613,8 @@ Business metrics cache age: {html.escape(_fmt_number(report.business_metrics_age
 {first_run_note}
 <p>History: {html.escape('available' if report.history_available else 'history unavailable')}</p>
 <h2>Portfolio metrics</h2>
-<table border="1" cellpadding="4" cellspacing="0"><thead><tr>{header_html}</tr></thead>
-<tbody>{''.join(row_html)}</tbody></table>
+{trend_table}
+{portfolio_table}
 <h2>Recent earnings EPS surprises</h2><ul>{earnings_surprise_html}</ul>
 <h2>This month's existing plan</h2><ul>{plan_html}</ul>
 <p>This is a rule-based portfolio report, not financial advice. The report never places orders.</p>

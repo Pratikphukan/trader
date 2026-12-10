@@ -279,6 +279,8 @@ def _optional_business_data(ticker: Any) -> tuple[dict[str, float] | None, date 
 def _optional_earnings_surprises(ticker: Any) -> tuple[EarningsSurprise, ...] | None:
     """Read the latest reported EPS surprises, if Yahoo provides them."""
     try:
+        # yfinance offset=1 starts at the most recent reported EPS, skipping
+        # the upcoming estimate row returned by the default offset.
         return parse_earnings_surprises(ticker.get_earnings_dates(limit=4, offset=1))
     except Exception:
         return None
