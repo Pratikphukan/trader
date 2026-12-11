@@ -230,3 +230,28 @@ reflect those trades in the `Holdings` tab and update `holdings_updated_on`.
 `GOOGLE_SERVICE_ACCOUNT_FILE` is for local runs; do not commit the key file.
 Rotate it by creating a new key, updating the GitHub secret, and revoking the
 old key in Google Cloud.
+
+### US watchlist: which stocks are worth a look?
+
+`python -m us_invest watchlist` ranks a US stock universe the same way
+`scripts/build_watchlist.py` does for India: drop stocks that trade too thinly,
+then rank the rest by recent momentum.
+
+```bash
+python -m us_invest watchlist --dry-run          # print only, write nothing
+python -m us_invest watchlist                    # also save a CSV (and the sheet tab)
+python -m us_invest watchlist --universe nasdaq100 --top 20 --min-traded-value-musd 200
+```
+
+- **Universe:** S&P 500 (default) or Nasdaq-100, fetched from a public page. If that fails, a
+  built-in list of 50 large stocks is used and the output says so.
+- **Liquidity floor:** average daily traded value (price x volume) of at least $100M by default.
+- **Rank:** by return over the lookback (90 days by default). The table also shows 6-month
+  return, volatility, and distance from the 200-day average.
+- **Notes:** "price above budget" marks a share price above your monthly budget;
+  "below liquidity floor" marks stocks left out of the ranking (they stay in the CSV).
+- **Output:** the table, `data/us_invest/watchlist.csv`, and, when `GOOGLE_SHEET_ID` is set, a
+  `Watchlist` tab that is replaced on every run. Nothing else in the sheet is touched.
+
+It never changes `Targets` or `Holdings` and never trades. Momentum looks backward, and the
+universe is today's list, so treat the result as a list to research, not a recommendation.

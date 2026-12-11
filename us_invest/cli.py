@@ -6,6 +6,7 @@
     python -m us_invest deposit 100               you added dollars on Groww
     python -m us_invest record SPY 35 --price 739.7 --fee 1
                                                   you bought $35 of SPY on Groww
+    python -m us_invest watchlist [--dry-run]     rank S&P 500 by liquidity and momentum
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from us_invest.prices import fetch_quotes
 from us_invest.metrics import PriceMetrics, fetch_business_metrics, fetch_price_metrics
 from us_invest.mailer import MailerError, send_report
 from us_invest.report import build_report, render_text
-from us_invest import sheet
+from us_invest import sheet, watchlist
 
 EXAMPLES = Path(__file__).parent / "examples"
 
@@ -187,6 +188,51 @@ def _record(args: argparse.Namespace) -> int:
     return 0
 
 
+def _watchlist(args: argparse.Namespace) -> int:
+    from datetime import date
+
+    symbols, used_fallback = watchlist.fetch_universe(args.universe)
+    frames = watchlist.download_prices(symbols)
+    scores = [
+        score for symbol in symbols
+        if (score := watchlist.score_symbol(symbol, frames.get(symbol), args.lookback_days)) is not None
+    ]
+
+    sheet_id = os.getenv("GOOGLE_SHEET_ID", "").strip()
+    client = sheet.build_google_client() if sheet_id else None
+    budget: float | None = None
+    try:  # the budget only adds a note; a missing config must not stop the ranking
+        if client is not None:
+            budget = sheet.read_inputs(client, sheet_id)[1]
+        else:
+            config, _ = _paths(args)
+            budget = storage.load_config(config)[1]
+    except (OSError, ValueError, KeyError, RuntimeError):
+        print("note: monthly budget not available; skipping the budget note.", file=sys.stderr)
+
+    rows = watchlist.rank_symbols(scores, args.min_traded_value_musd, budget)
+    print(watchlist.render_table(
+        rows, args.top, used_fallback=used_fallback, scored=len(scores), total=len(symbols),
+    ))
+    if args.dry_run:
+        return 0
+
+    csv_path = Path(args.dir) / "watchlist.csv"
+    watchlist.write_csv(csv_path, rows)
+    print(f"\nFull ranked list saved to {csv_path}")
+    if client is not None:
+        meta = [
+            ["run_date", date.today().isoformat()],
+            ["universe", args.universe + (" (fallback list)" if used_fallback else "")],
+            ["lookback_days", args.lookback_days],
+            ["min_traded_value_musd", args.min_traded_value_musd],
+            ["scored", f"{len(scores)} / {len(symbols)}"],
+        ]
+        sheet.write_watchlist(client, sheet_id, meta, watchlist.TABLE_HEADER, watchlist.table_rows(rows))
+        print("Watchlist tab updated in Google Sheets.")
+    return 0
+
+
 def _sheet_init(args: argparse.Namespace) -> int:
     sheet_id = os.getenv("GOOGLE_SHEET_ID", "").strip()
     if not sheet_id:
@@ -229,6 +275,15 @@ def build_parser() -> argparse.ArgumentParser:
     email.add_argument("--dry-run", action="store_true", help="Print the report without sending")
     email.add_argument("--cache-path", help="Business-metric cache file")
     email.set_defaults(handler=_daily_report)
+
+    wl = sub.add_parser("watchlist", help="Rank a US stock universe by liquidity and momentum")
+    wl.add_argument("--universe", choices=["sp500", "nasdaq100"], default="sp500")
+    wl.add_argument("--top", type=int, default=10, help="How many ranked stocks to print")
+    wl.add_argument("--lookback-days", type=int, default=90)
+    wl.add_argument("--min-traded-value-musd", type=float, default=100.0,
+                    help="Minimum average daily traded value in USD millions")
+    wl.add_argument("--dry-run", action="store_true", help="Print only; write no CSV or sheet")
+    wl.set_defaults(handler=_watchlist)
 
     sheet_parser = sub.add_parser("sheet", help="Manage the Google Sheets portfolio")
     sheet_sub = sheet_parser.add_subparsers(dest="sheet_command", required=True)

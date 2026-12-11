@@ -352,6 +352,34 @@ def write_report_history(
         ) from None
 
 
+WATCHLIST_TAB = "Watchlist"
+
+
+def write_watchlist(
+    client: Any,
+    sheet_id: str,
+    meta: list[list[Any]],
+    header: list[str],
+    rows: list[list[Any]],
+) -> None:
+    """Replace only the Watchlist tab, in one update, after the full table is built."""
+    values = [*meta, [], header, *rows]  # build everything before touching the sheet
+    width = max(len(header), *(len(r) for r in meta), 2)
+    try:
+        book = _open(client, sheet_id)
+        try:
+            worksheet = book.worksheet(WATCHLIST_TAB)
+        except Exception as exc:
+            if type(exc).__name__ != "WorksheetNotFound":
+                raise
+            worksheet = book.add_worksheet(title=WATCHLIST_TAB, rows=len(values) + 5, cols=width)
+        worksheet.clear()
+        worksheet.resize(rows=len(values) + 5, cols=width)
+        worksheet.update(values, range_name="A1")
+    except Exception:
+        raise SheetDataError("Could not write the Watchlist tab to Google Sheets.") from None
+
+
 def _local_seed_rows(config_path: Path, holdings_path: Path) -> dict[str, list[list[Any]]]:
     config = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
     holdings = json.loads(holdings_path.read_text(encoding="utf-8"))
