@@ -428,6 +428,7 @@ def test_data_quality_does_not_count_etf_earnings_as_missing():
 def test_new_market_and_stock_metrics_render_in_compact_email_tables():
     today = date(2026, 12, 9)
     surprise = EarningsSurprise(today - timedelta(days=30), 2.0, 2.2, 10.0)
+    partial_surprise = EarningsSurprise(today - timedelta(days=60), None, 1.2, None)
     report = build_report(
         {"MSFT": 100},
         {"cash_usd": 0, "positions": {"MSFT": 1}, "trades": []},
@@ -440,7 +441,10 @@ def test_new_market_and_stock_metrics_render_in_compact_email_tables():
                 as_of=today,
             ),
         },
-        {"MSFT": BusinessMetrics("MSFT", analyst_target_price=132, earnings_surprises=(surprise,))},
+        {"MSFT": BusinessMetrics(
+            "MSFT", analyst_target_price=132,
+            earnings_surprises=(surprise, partial_surprise),
+        )},
         20,
         today=today,
         inr_metrics=PriceMetrics("INR=X", price=84, week_change_pct=0, as_of=today),
@@ -457,6 +461,8 @@ def test_new_market_and_stock_metrics_render_in_compact_email_tables():
     assert "VIX 20.00 (+1.20 pts, +6.4%)" in text
     assert "US 10-year yield 4.20% (+0.04 pts)" in text
     assert "actual EPS $2.20; estimate $2.00; surprise +10.0%" in text
+    assert "actual EPS $1.20; estimate data missing; surprise data missing" in text
+    assert "$data missing" not in text and "$data missing" not in rendered_html
     assert len(table_headers) == 2
     assert all(header.count("<th>") <= 6 for header in table_headers)
     assert "Price, trend, and target metrics" in rendered_html

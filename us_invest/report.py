@@ -365,6 +365,10 @@ def _fmt_number(value: float | None, digits: int = 2, suffix: str = "") -> str:
     return "data missing" if value is None else f"{value:,.{digits}f}{suffix}"
 
 
+def _fmt_money(value: float | None) -> str:
+    return "data missing" if value is None else f"${value:,.2f}"
+
+
 def _fmt_average(average: float | None, distance_pct: float | None) -> str:
     if average is None:
         return "data missing"
@@ -406,8 +410,8 @@ def _market_summary(report: PortfolioReport) -> str:
 
 
 def _earnings_surprise_text(row: ReportRow, surprise: EarningsSurprise) -> str:
-    actual = f"${_fmt_number(surprise.reported_eps, 2)}"
-    estimate = f"${_fmt_number(surprise.eps_estimate, 2)}"
+    actual = _fmt_money(surprise.reported_eps)
+    estimate = _fmt_money(surprise.eps_estimate)
     return (
         f"{row.symbol} — {surprise.date.isoformat()}: actual EPS {actual}; "
         f"estimate {estimate}; surprise {_fmt_surprise(surprise.surprise_pct)}"
