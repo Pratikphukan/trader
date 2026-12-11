@@ -26,6 +26,16 @@ class PriceMetrics:
     high_52week: float | None = None
     as_of: date | None = None
     error: str | None = None
+    day_change: float | None = None
+    moving_average_50: float | None = None
+
+
+@dataclass(frozen=True)
+class EarningsSurprise:
+    date: date
+    eps_estimate: float | None
+    reported_eps: float | None
+    surprise_pct: float | None
 
 
 @dataclass(frozen=True)
@@ -38,6 +48,8 @@ class BusinessMetrics:
     is_etf: bool = False
     top_holdings: dict[str, float] | None = None
     next_earnings_date: date | None = None
+    analyst_target_price: float | None = None
+    earnings_surprises: tuple[EarningsSurprise, ...] | None = None
 
 
 def _default_ticker(symbol: str) -> Any:
@@ -75,8 +87,12 @@ def price_metrics_from_history(symbol: str, history: Any) -> PriceMetrics:
         day_change = (
             (latest / previous - 1) * 100 if previous is not None and previous > 0 else None
         )
+        day_change_abs = latest - previous if previous is not None else None
         week_change = (
             (latest / week_ago - 1) * 100 if week_ago is not None and week_ago > 0 else None
+        )
+        moving_average_50 = (
+            _finite_number(close.iloc[-50:].mean()) if len(close) >= 50 else None
         )
         moving_average = (
             _finite_number(close.iloc[-200:].mean()) if len(close) >= 200 else None
@@ -100,8 +116,10 @@ def price_metrics_from_history(symbol: str, history: Any) -> PriceMetrics:
         return PriceMetrics(
             symbol=symbol,
             price=latest,
+            day_change=day_change_abs,
             day_change_pct=day_change,
             week_change_pct=week_change,
+            moving_average_50=moving_average_50,
             moving_average_200=moving_average,
             high_52week=high_52week,
             as_of=as_of,
@@ -160,6 +178,7 @@ def _business_from_info(symbol: str, info: dict[str, Any]) -> BusinessMetrics:
         profit_margin_pct=profit_margin * 100 if profit_margin is not None else None,
         debt_to_equity=number("debtToEquity"),
         is_etf=str(info.get("quoteType", "")).upper() == "ETF",
+        analyst_target_price=number("targetMeanPrice"),
     )
 
 
@@ -218,8 +237,32 @@ def parse_next_earnings_date(calendar: Any, *, today: date | None = None) -> dat
     return min(candidates) if candidates else None
 
 
+def parse_earnings_surprises(frame: Any, *, limit: int = 4) -> tuple[EarningsSurprise, ...] | None:
+    """Parse yfinance earnings-date rows into the latest reported EPS surprises."""
+    if frame is None or getattr(frame, "empty", True):
+        return None
+    parsed: list[EarningsSurprise] = []
+    for raw_date, row in frame.iterrows():
+        try:
+            report_date = raw_date.date() if hasattr(raw_date, "date") else date.fromisoformat(str(raw_date)[:10])
+        except (TypeError, ValueError):
+            continue
+        estimate = _finite_number(row.get("EPS Estimate", row.get("epsEstimate")))
+        actual = _finite_number(row.get("Reported EPS", row.get("epsActual")))
+        surprise = _finite_number(
+            row.get("Surprise(%)", row.get("Surprise (%)", row.get("surprisePercent")))
+        )
+        # Exclude upcoming rows that only contain an estimate; they are not
+        # historical surprises yet.
+        if actual is None:
+            continue
+        parsed.append(EarningsSurprise(report_date, estimate, actual, surprise))
+    parsed.sort(key=lambda item: item.date, reverse=True)
+    return tuple(parsed[:limit]) or None
+
+
 def _optional_business_data(ticker: Any) -> tuple[dict[str, float] | None, date | None]:
-    """Read best-effort ETF top holdings and the next upcoming earnings date."""
+    """Read best-effort ETF holdings and the next upcoming earnings date."""
     top_holdings: dict[str, float] | None = None
     earnings_date: date | None = None
     try:
@@ -233,12 +276,22 @@ def _optional_business_data(ticker: Any) -> tuple[dict[str, float] | None, date 
     return top_holdings, earnings_date
 
 
+def _optional_earnings_surprises(ticker: Any) -> tuple[EarningsSurprise, ...] | None:
+    """Read the latest reported EPS surprises, if Yahoo provides them."""
+    try:
+        # yfinance offset=1 starts at the most recent reported EPS, skipping
+        # the upcoming estimate row returned by the default offset.
+        return parse_earnings_surprises(ticker.get_earnings_dates(limit=4, offset=1))
+    except Exception:
+        return None
+
+
 def _read_cache(path: Path) -> tuple[datetime | None, dict[str, BusinessMetrics]]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         # Bump this whenever the business-metric fields or their interpretation
         # changes so older caches do not hide newly supported ETF/earnings data.
-        if data.get("schema_version") != 2:
+        if data.get("schema_version") != 3:
             return None, {}
         fetched_at = datetime.fromisoformat(data["fetched_at"])
         if fetched_at.tzinfo is None:
@@ -252,6 +305,17 @@ def _read_cache(path: Path) -> tuple[datetime | None, dict[str, BusinessMetrics]
                     values["next_earnings_date"] = date.fromisoformat(raw_date)
                 except ValueError:
                     values["next_earnings_date"] = None
+            raw_surprises = values.get("earnings_surprises")
+            if raw_surprises is not None:
+                values["earnings_surprises"] = tuple(
+                    EarningsSurprise(
+                        date=date.fromisoformat(item["date"]),
+                        eps_estimate=item.get("eps_estimate"),
+                        reported_eps=item.get("reported_eps"),
+                        surprise_pct=item.get("surprise_pct"),
+                    )
+                    for item in raw_surprises
+                )
             entries[symbol] = BusinessMetrics(**values)
         return fetched_at, entries
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
@@ -265,9 +329,14 @@ def _write_cache(path: Path, fetched_at: datetime, values: dict[str, BusinessMet
         row = asdict(value)
         if row.get("next_earnings_date") is not None:
             row["next_earnings_date"] = row["next_earnings_date"].isoformat()
+        if row.get("earnings_surprises") is not None:
+            row["earnings_surprises"] = [
+                {**item, "date": item["date"].isoformat()}
+                for item in row["earnings_surprises"]
+            ]
         serialized[key] = row
     payload = {
-        "schema_version": 2,
+        "schema_version": 3,
         "fetched_at": fetched_at.astimezone(timezone.utc).isoformat(),
         "symbols": serialized,
     }
@@ -325,11 +394,13 @@ def fetch_business_metrics(
         metric = _business_from_info(symbol, info)
         if ticker is not None:
             holdings, earnings = _optional_business_data(ticker)
+            earnings_surprises = _optional_earnings_surprises(ticker)
             metric = BusinessMetrics(
                 **{
                     **asdict(metric),
                     "top_holdings": holdings,
                     "next_earnings_date": earnings,
+                    "earnings_surprises": earnings_surprises,
                 }
             )
         result[symbol] = metric

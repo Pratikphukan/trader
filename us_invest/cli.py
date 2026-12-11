@@ -121,12 +121,13 @@ def _daily_report(args: argparse.Namespace) -> int:
         holdings = storage.load_holdings(holdings_path)
         print("Source: local files.", file=sys.stderr)
     symbols = _symbols(targets, holdings)
-    all_metrics = fetch_price_metrics([*symbols, "^VIX", "INR=X"])
+    all_metrics = fetch_price_metrics([*symbols, "^VIX", "^TNX", "INR=X"])
     prices = {symbol: all_metrics.get(symbol) for symbol in symbols}
     if not any(metric is not None and metric.price is not None for metric in prices.values()):
         raise RuntimeError("No portfolio price data was available; Yahoo Finance may be unavailable.")
     vix_metric = all_metrics.get("^VIX")
     vix = vix_metric.price if vix_metric else None
+    ten_year_metric = all_metrics.get("^TNX")
     inr_metric = all_metrics.get("INR=X")
 
     cache_path = Path(
@@ -148,6 +149,8 @@ def _daily_report(args: argparse.Namespace) -> int:
         has_previous_run=has_previous_run,
         history_available=history_available,
         inr_metrics=inr_metric,
+        vix_metrics=vix_metric,
+        ten_year_metrics=ten_year_metric,
     )
     if args.command == "check" or args.dry_run:
         print(render_text(report))
