@@ -7,7 +7,7 @@ from datetime import date, timedelta
 import pandas as pd
 import pytest
 
-from us_invest.history import Flag, diff_flags, look_through_weights, pe_status
+from us_invest.history import Flag, FlagChanges, diff_flags, look_through_weights, pe_status
 from us_invest.metrics import (
     BusinessMetrics,
     EarningsSurprise,
@@ -20,7 +20,7 @@ from us_invest.metrics import (
     price_metrics_from_history,
 )
 from us_invest.plan import Settings
-from us_invest.report import build_report, render_html, render_text
+from us_invest.report import PortfolioReport, ReportRow, _display_flags, build_report, render_html, render_text
 from us_invest.sheet import (
     HEADERS,
     SheetDataError,
@@ -343,6 +343,88 @@ def test_report_shows_price_date_inr_exposure_earnings_and_grouped_flags():
     assert "older overweight wording" not in html
 
 
+def test_active_flags_prioritize_overweights_and_group_repeated_200_day_warnings():
+    flags = (
+        Flag("below_200dma:SPY", "SPY is below its 200-day average."),
+        Flag("overweight:QQQ", "QQQ is 39.5% of the portfolio, more than 5 points above target."),
+        Flag("below_200dma:MSFT", "MSFT is below its 200-day average."),
+        Flag("below_200dma:GOOGL", "GOOGL is below its 200-day average."),
+        Flag("overweight:NVDA", "NVDA is 20.2% of the portfolio, more than 5 points above target."),
+        Flag("below_200dma:NVDA", "NVDA is below its 200-day average."),
+        Flag("below_200dma:QQQ", "QQQ is below its 200-day average."),
+    )
+    report = PortfolioReport(
+        report_date=date(2026, 12, 14),
+        holdings_last_updated=None,
+        total_value_usd=100,
+        vix=None,
+        rows=(),
+        flags=flags,
+        plan=None,
+        flag_changes=FlagChanges(continuing=flags),
+        has_previous_run=True,
+    )
+
+    text = render_text(report)
+    rendered_html = render_html(report)
+    active = text.split("Still active:\n", 1)[1].split("\nCleared:", 1)[0]
+
+    assert active.splitlines() == [
+        "- NVDA is 20.2% of the portfolio, more than 5 points above target.",
+        "- QQQ is 39.5% of the portfolio, more than 5 points above target.",
+        "- All 5 tracked symbols are below their 200-day average: GOOGL, MSFT, NVDA, QQQ, SPY.",
+    ]
+    assert rendered_html.index("NVDA is 20.2%") < rendered_html.index("QQQ is 39.5%")
+    assert "All 5 tracked symbols are below their 200-day average" in rendered_html
+
+
+def _row(symbol):
+    return ReportRow(
+        symbol=symbol, price=10.0, day_change_pct=0.0, week_change_pct=0.0,
+        moving_average_200=None, high_52week=None, drawdown_pct=None, forward_pe=None,
+        revenue_growth_pct=None, profit_margin_pct=None, debt_to_equity=None,
+        is_etf=False, current_value_usd=10.0, current_weight_pct=20.0, target_weight_pct=20.0,
+    )
+
+
+def _below_200dma(*symbols):
+    return tuple(Flag(f"below_200dma:{s}", f"{s} is below its 200-day average.") for s in symbols)
+
+
+def test_grouped_200_day_warning_says_all_only_when_every_symbol_is_flagged():
+    flags = _below_200dma("GOOGL", "MSFT")
+    assert _display_flags(flags, 6) == [
+        "2 of 6 tracked symbols are below their 200-day average: GOOGL, MSFT."
+    ]
+    assert _display_flags(flags, 2) == [
+        "All 2 tracked symbols are below their 200-day average: GOOGL, MSFT."
+    ]
+
+
+def test_single_200_day_warning_is_not_grouped():
+    assert _display_flags(_below_200dma("MSFT"), 5) == ["MSFT is below its 200-day average."]
+
+
+def test_each_flag_group_is_counted_against_the_portfolio_size_in_the_email():
+    rows = tuple(_row(symbol) for symbol in ("AAA", "BBB", "CCC", "DDD", "EEE"))
+    flags = _below_200dma("AAA", "BBB")
+    report = PortfolioReport(
+        report_date=date(2026, 12, 14),
+        holdings_last_updated=None,
+        total_value_usd=100,
+        vix=None,
+        rows=rows,
+        flags=flags,
+        plan=None,
+        flag_changes=FlagChanges(new=_below_200dma("AAA", "BBB"), cleared=_below_200dma("CCC", "DDD")),
+        has_previous_run=True,
+    )
+    for output in (render_text(report), render_html(report)):
+        assert "2 of 5 tracked symbols are below their 200-day average: AAA, BBB." in output
+        assert "2 of 5 tracked symbols are below their 200-day average: CCC, DDD." in output
+        assert "All 2 tracked symbols" not in output
+
+
 def test_report_marks_old_prices_and_shows_nothing_needs_attention():
     report = build_report(
         {"SPY": 90, "CASH": 10},
@@ -422,7 +504,13 @@ def test_data_quality_does_not_count_etf_earnings_as_missing():
         ten_year_metrics=PriceMetrics("^TNX", price=4.2, day_change=0, as_of=today),
     )
 
+    text = render_text(report)
+    etf_rows = [line for line in text.splitlines() if line.startswith("SPY |")]
+
     assert "missing displayed fields: 0" in report.data_quality
+    assert len(etf_rows) == 2
+    assert all("n/a (ETF)" in line for line in etf_rows)
+    assert all("data missing" not in line for line in etf_rows)
 
 
 def test_new_market_and_stock_metrics_render_in_compact_email_tables():
@@ -460,13 +548,45 @@ def test_new_market_and_stock_metrics_render_in_compact_email_tables():
     assert "$120.00 (-8.3%)" in text and "$132.00 (+20.0%)" in text
     assert "VIX 20.00 (+1.20 pts, +6.4%)" in text
     assert "US 10-year yield 4.20% (+0.04 pts)" in text
-    assert "actual EPS $2.20; estimate $2.00; surprise +10.0%" in text
-    assert "actual EPS $1.20; estimate data missing; surprise data missing" in text
+    assert "Recent earnings EPS surprise summary:" in text
+    assert "MSFT: average EPS surprise +10.0% over the last 1 quarter; beat 1 of 1" in text
+    assert "actual EPS" not in text
     assert "$data missing" not in text and "$data missing" not in rendered_html
     assert len(table_headers) == 2
     assert all(header.count("<th>") <= 6 for header in table_headers)
     assert "Price, trend, and target metrics" in rendered_html
     assert "Portfolio and business metrics" in rendered_html
+
+
+def test_earnings_surprise_summary_flags_large_moves_and_reports_four_quarter_average():
+    today = date(2026, 12, 14)
+    surprises = (
+        EarningsSurprise(date(2026, 10, 28), 3.01, 2.12, -29.5),
+        EarningsSurprise(date(2026, 7, 22), 2.90, 9.11, 214.2),
+        EarningsSurprise(date(2026, 4, 29), 2.67, 5.11, 91.6),
+        EarningsSurprise(date(2026, 2, 4), 2.64, 2.82, 7.0),
+    )
+    report = build_report(
+        {"GOOGL": 100},
+        {"cash_usd": 0, "positions": {"GOOGL": 1}, "trades": []},
+        0,
+        Settings(),
+        {"GOOGL": PriceMetrics("GOOGL", price=100)},
+        {"GOOGL": BusinessMetrics("GOOGL", earnings_surprises=surprises)},
+        None,
+        today=today,
+    )
+
+    text = render_text(report)
+    rendered_html = render_html(report)
+    summary = (
+        "GOOGL: average EPS surprise +70.8% over the last 4 quarters; beat 3 of 4; "
+        "check source: 2026-07-22 (+214.2%), 2026-04-29 (+91.6%)"
+    )
+
+    assert summary in text
+    assert summary in rendered_html
+    assert "actual EPS" not in text and "2026-07-22: actual" not in rendered_html
 
 
 class FakeWorksheet:
