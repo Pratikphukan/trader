@@ -453,9 +453,20 @@ def _trend_cells(row: ReportRow) -> list[str]:
 
 def _portfolio_cells(row: ReportRow) -> list[str]:
     cells = _metric_cells(row)
+    pe_note = (
+        " (check Yahoo forward EPS estimate)"
+        if (
+            not row.is_etf
+            and row.forward_pe is not None
+            and row.forward_pe < 10
+            and row.revenue_growth_pct is not None
+            and row.revenue_growth_pct >= 100
+        )
+        else ""
+    )
     fundamentals = (
         "ETF" if row.is_etf else
-        f"P/E {cells[7]}; growth {cells[8]}; margin {cells[9]}; debt/equity {cells[10]}"
+        f"P/E {cells[7]}{pe_note}; growth {cells[8]}; margin {cells[9]}; debt/equity {cells[10]}"
     )
     return [row.symbol, f"{cells[11]} / {cells[12]}", cells[13], fundamentals, cells[14], cells[15]]
 
