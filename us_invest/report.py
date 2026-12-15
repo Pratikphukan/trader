@@ -365,10 +365,6 @@ def _fmt_number(value: float | None, digits: int = 2, suffix: str = "") -> str:
     return "data missing" if value is None else f"{value:,.{digits}f}{suffix}"
 
 
-def _fmt_money(value: float | None) -> str:
-    return "data missing" if value is None else f"${value:,.2f}"
-
-
 def _fmt_average(average: float | None, distance_pct: float | None) -> str:
     if average is None:
         return "data missing"
@@ -387,12 +383,6 @@ def _fmt_target(price: float | None, upside_pct: float | None) -> str:
     return f"${price:,.2f} ({upside})"
 
 
-def _fmt_surprise(value: float | None) -> str:
-    if value is None:
-        return "data missing"
-    return f"{value:+.1f}%"
-
-
 def _market_summary(report: PortfolioReport) -> str:
     vix_change = _fmt_number(report.vix_change, 2, " pts")
     if report.vix_change is not None and report.vix_change > 0:
@@ -409,13 +399,92 @@ def _market_summary(report: PortfolioReport) -> str:
     )
 
 
-def _earnings_surprise_text(row: ReportRow, surprise: EarningsSurprise) -> str:
-    actual = _fmt_money(surprise.reported_eps)
-    estimate = _fmt_money(surprise.eps_estimate)
-    return (
-        f"{row.symbol} — {surprise.date.isoformat()}: actual EPS {actual}; "
-        f"estimate {estimate}; surprise {_fmt_surprise(surprise.surprise_pct)}"
+def _flag_priority(flag: Flag) -> tuple[int, str]:
+    key = flag.key
+    if key.startswith("overweight:"):
+        return 0, key
+    if key in {"portfolio_unavailable", "stale_holdings", "holdings_date_missing", "stale_prices"}:
+        return 1, key
+    if key.startswith(("weekly_jump:", "earnings_soon:", "pe_high:")):
+        return 2, key
+    if key.startswith("below_52w_high:"):
+        return 3, key
+    if key.startswith("below_200dma:"):
+        return 4, key
+    return 5, key
+
+
+def _display_flags(flags: tuple[Flag, ...]) -> list[str]:
+    """Prioritize high-impact flags and collapse repeated 200-day warnings."""
+    ordered = sorted(flags, key=_flag_priority)
+    below_200dma = [flag for flag in ordered if flag.key.startswith("below_200dma:")]
+    if len(below_200dma) < 2:
+        return [flag.text for flag in ordered]
+
+    symbols = sorted(flag.key.split(":", 1)[1] for flag in below_200dma)
+    grouped = (
+        f"All {len(symbols)} tracked symbols are below their 200-day average: "
+        f"{', '.join(symbols)}."
     )
+    displayed: list[str] = []
+    group_added = False
+    for flag in ordered:
+        if flag.key.startswith("below_200dma:"):
+            if not group_added:
+                displayed.append(grouped)
+                group_added = True
+        else:
+            displayed.append(flag.text)
+    return displayed
+
+
+EARNINGS_SURPRISE_CHECK_THRESHOLD_PCT = 50.0
+
+
+def _earnings_surprise_pct(surprise: EarningsSurprise) -> float | None:
+    if surprise.surprise_pct is not None:
+        return surprise.surprise_pct
+    if surprise.eps_estimate is None or surprise.reported_eps is None or surprise.eps_estimate == 0:
+        return None
+    return (surprise.reported_eps - surprise.eps_estimate) / abs(surprise.eps_estimate) * 100
+
+
+def _earnings_surprise_summary(row: ReportRow) -> str:
+    if row.is_etf:
+        return f"{row.symbol}: not applicable (ETF)"
+    quarters = tuple((row.earnings_surprises or ())[:4])
+    if not quarters:
+        return f"{row.symbol}: data missing"
+
+    values = [(quarter, _earnings_surprise_pct(quarter)) for quarter in quarters]
+    known = [(quarter, pct) for quarter, pct in values if pct is not None]
+    if not known:
+        return f"{row.symbol}: data missing"
+
+    average = sum(pct for _quarter, pct in known) / len(known)
+    quarter_word = "quarter" if len(known) == 1 else "quarters"
+    summary = (
+        f"{row.symbol}: average EPS surprise {average:+.1f}% over the last "
+        f"{len(known)} {quarter_word}"
+    )
+
+    beat_results = []
+    for quarter, pct in values:
+        if quarter.reported_eps is not None and quarter.eps_estimate is not None:
+            beat_results.append(quarter.reported_eps > quarter.eps_estimate)
+        elif pct is not None:
+            beat_results.append(pct > 0)
+    if beat_results:
+        summary += f"; beat {sum(beat_results)} of {len(beat_results)}"
+
+    outliers = [
+        f"{quarter.date.isoformat()} ({pct:+.1f}%)"
+        for quarter, pct in known
+        if abs(pct) > EARNINGS_SURPRISE_CHECK_THRESHOLD_PCT
+    ]
+    if outliers:
+        summary += "; check source: " + ", ".join(outliers)
+    return summary
 
 
 def _metric_cells(row: ReportRow) -> list[str]:
@@ -426,7 +495,9 @@ def _metric_cells(row: ReportRow) -> list[str]:
         _fmt_average(row.moving_average_50, row.distance_to_50d_pct),
         _fmt_average(row.moving_average_200, row.distance_to_200d_pct),
         _fmt_number(row.drawdown_pct, 1, "%"),
-        _fmt_target(row.analyst_target_price, row.analyst_target_upside_pct),
+        "n/a (ETF)" if row.is_etf else _fmt_target(
+            row.analyst_target_price, row.analyst_target_upside_pct
+        ),
         "ETF" if row.is_etf else _fmt_number(row.forward_pe, 1),
         "ETF" if row.is_etf else _fmt_number(row.revenue_growth_pct, 1, "%"),
         "ETF" if row.is_etf else _fmt_number(row.profit_margin_pct, 1, "%"),
@@ -435,7 +506,9 @@ def _metric_cells(row: ReportRow) -> list[str]:
         _fmt_number(row.target_weight_pct, 1, "%"),
         _fmt_number(row.look_through_weight_pct, 1, "%") if row.look_through_weight_pct is not None else "data missing",
         row.pe_history_status,
-        row.next_earnings_date.isoformat() if row.next_earnings_date else "data missing",
+        row.next_earnings_date.isoformat() if row.next_earnings_date else (
+            "n/a (ETF)" if row.is_etf else "data missing"
+        ),
     ]
 
 
@@ -484,15 +557,15 @@ def render_text(report: PortfolioReport) -> str:
     if not report.has_previous_run and any(flag.key != "nothing_needs_attention" for flag in report.flags):
         lines.append("- First saved run; current flags are shown as new.")
     new_flags = report.flag_changes.new
-    lines.extend(f"- {flag.text}" for flag in new_flags)
+    lines.extend(f"- {text}" for text in _display_flags(new_flags))
     if all(flag.key == "nothing_needs_attention" for flag in report.flags):
         lines.append("- Nothing needs attention.")
     lines.append("Still active:")
-    lines.extend(f"- {flag.text}" for flag in report.flag_changes.continuing)
+    lines.extend(f"- {text}" for text in _display_flags(report.flag_changes.continuing))
     if not report.flag_changes.continuing:
         lines.append("- None.")
     lines.append("Cleared:")
-    lines.extend(f"- {flag.text}" for flag in report.flag_changes.cleared)
+    lines.extend(f"- {text}" for text in _display_flags(report.flag_changes.cleared))
     if not report.flag_changes.cleared:
         lines.append("- None.")
     lines.append("")
@@ -506,12 +579,9 @@ def render_text(report: PortfolioReport) -> str:
     for row in report.rows:
         lines.append(" | ".join(_portfolio_cells(row)))
     lines.append("")
-    lines.append("Recent earnings EPS surprises:")
+    lines.append("Recent earnings EPS surprise summary:")
     for row in report.rows:
-        if row.earnings_surprises:
-            lines.extend(f"- {_earnings_surprise_text(row, item)}" for item in row.earnings_surprises)
-        else:
-            lines.append(f"- {row.symbol}: data missing")
+        lines.append(f"- {_earnings_surprise_summary(row)}")
     lines.append("")
     updated = report.holdings_last_updated.isoformat() if report.holdings_last_updated else "unknown"
     lines.append(f"Holdings last updated: {updated}")
@@ -551,7 +621,7 @@ def render_html(report: PortfolioReport) -> str:
             f"<li>{html.escape(item)}</li>" for item in items
         ) + "</ul>"
 
-    new_values = [flag.text for flag in report.flag_changes.new]
+    new_values = _display_flags(report.flag_changes.new)
     if all(flag.key == "nothing_needs_attention" for flag in report.flags):
         new_values = ["Nothing needs attention."]
     first_run_note = (
@@ -561,8 +631,8 @@ def render_html(report: PortfolioReport) -> str:
     )
     flags = (
         group("New since last run", new_values)
-        + group("Still active", [flag.text for flag in report.flag_changes.continuing])
-        + group("Cleared", [flag.text for flag in report.flag_changes.cleared])
+        + group("Still active", _display_flags(report.flag_changes.continuing))
+        + group("Cleared", _display_flags(report.flag_changes.cleared))
     )
     def table_section(title: str, headers: list[str], rows: list[list[str]]) -> str:
         header_html = "".join(f"<th>{html.escape(item)}</th>" for item in headers)
@@ -603,11 +673,7 @@ def render_html(report: PortfolioReport) -> str:
     holdings_date = (
         report.holdings_last_updated.isoformat() if report.holdings_last_updated else "unknown"
     )
-    earnings_surprise_items = [
-        _earnings_surprise_text(row, item)
-        for row in report.rows
-        for item in (row.earnings_surprises or ())
-    ]
+    earnings_surprise_items = [_earnings_surprise_summary(row) for row in report.rows]
     if not earnings_surprise_items:
         earnings_surprise_items = ["No earnings surprise history was available."]
     earnings_surprise_html = "".join(
@@ -630,7 +696,7 @@ Business metrics cache age: {html.escape(_fmt_number(report.business_metrics_age
 <h2>Portfolio metrics</h2>
 {trend_table}
 {portfolio_table}
-<h2>Recent earnings EPS surprises</h2><ul>{earnings_surprise_html}</ul>
+<h2>Recent earnings EPS surprise summary</h2><ul>{earnings_surprise_html}</ul>
 <h2>This month's existing plan</h2><ul>{plan_html}</ul>
 <p>This is a rule-based portfolio report, not financial advice. The report never places orders.</p>
 </body></html>"""
