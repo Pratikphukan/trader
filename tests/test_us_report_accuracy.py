@@ -20,7 +20,7 @@ from us_invest.metrics import (
     price_metrics_from_history,
 )
 from us_invest.plan import Settings
-from us_invest.report import PortfolioReport, build_report, render_html, render_text
+from us_invest.report import PortfolioReport, ReportRow, _display_flags, build_report, render_html, render_text
 from us_invest.sheet import (
     HEADERS,
     SheetDataError,
@@ -376,6 +376,53 @@ def test_active_flags_prioritize_overweights_and_group_repeated_200_day_warnings
     ]
     assert rendered_html.index("NVDA is 20.2%") < rendered_html.index("QQQ is 39.5%")
     assert "All 5 tracked symbols are below their 200-day average" in rendered_html
+
+
+def _row(symbol):
+    return ReportRow(
+        symbol=symbol, price=10.0, day_change_pct=0.0, week_change_pct=0.0,
+        moving_average_200=None, high_52week=None, drawdown_pct=None, forward_pe=None,
+        revenue_growth_pct=None, profit_margin_pct=None, debt_to_equity=None,
+        is_etf=False, current_value_usd=10.0, current_weight_pct=20.0, target_weight_pct=20.0,
+    )
+
+
+def _below_200dma(*symbols):
+    return tuple(Flag(f"below_200dma:{s}", f"{s} is below its 200-day average.") for s in symbols)
+
+
+def test_grouped_200_day_warning_says_all_only_when_every_symbol_is_flagged():
+    flags = _below_200dma("GOOGL", "MSFT")
+    assert _display_flags(flags, 6) == [
+        "2 of 6 tracked symbols are below their 200-day average: GOOGL, MSFT."
+    ]
+    assert _display_flags(flags, 2) == [
+        "All 2 tracked symbols are below their 200-day average: GOOGL, MSFT."
+    ]
+
+
+def test_single_200_day_warning_is_not_grouped():
+    assert _display_flags(_below_200dma("MSFT"), 5) == ["MSFT is below its 200-day average."]
+
+
+def test_each_flag_group_is_counted_against_the_portfolio_size_in_the_email():
+    rows = tuple(_row(symbol) for symbol in ("AAA", "BBB", "CCC", "DDD", "EEE"))
+    flags = _below_200dma("AAA", "BBB")
+    report = PortfolioReport(
+        report_date=date(2026, 12, 14),
+        holdings_last_updated=None,
+        total_value_usd=100,
+        vix=None,
+        rows=rows,
+        flags=flags,
+        plan=None,
+        flag_changes=FlagChanges(new=_below_200dma("AAA", "BBB"), cleared=_below_200dma("CCC", "DDD")),
+        has_previous_run=True,
+    )
+    for output in (render_text(report), render_html(report)):
+        assert "2 of 5 tracked symbols are below their 200-day average: AAA, BBB." in output
+        assert "2 of 5 tracked symbols are below their 200-day average: CCC, DDD." in output
+        assert "All 2 tracked symbols" not in output
 
 
 def test_report_marks_old_prices_and_shows_nothing_needs_attention():

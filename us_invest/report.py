@@ -414,7 +414,7 @@ def _flag_priority(flag: Flag) -> tuple[int, str]:
     return 5, key
 
 
-def _display_flags(flags: tuple[Flag, ...]) -> list[str]:
+def _display_flags(flags: tuple[Flag, ...], total_symbols: int) -> list[str]:
     """Prioritize high-impact flags and collapse repeated 200-day warnings."""
     ordered = sorted(flags, key=_flag_priority)
     below_200dma = [flag for flag in ordered if flag.key.startswith("below_200dma:")]
@@ -422,8 +422,12 @@ def _display_flags(flags: tuple[Flag, ...]) -> list[str]:
         return [flag.text for flag in ordered]
 
     symbols = sorted(flag.key.split(":", 1)[1] for flag in below_200dma)
+    # Only say "All" when every tracked symbol is flagged; a group can hold a subset
+    # (for example the "Cleared" group), so len(symbols) is not the portfolio size.
+    total = max(total_symbols, len(symbols))
+    scope = f"All {total}" if len(symbols) == total else f"{len(symbols)} of {total}"
     grouped = (
-        f"All {len(symbols)} tracked symbols are below their 200-day average: "
+        f"{scope} tracked symbols are below their 200-day average: "
         f"{', '.join(symbols)}."
     )
     displayed: list[str] = []
@@ -557,15 +561,15 @@ def render_text(report: PortfolioReport) -> str:
     if not report.has_previous_run and any(flag.key != "nothing_needs_attention" for flag in report.flags):
         lines.append("- First saved run; current flags are shown as new.")
     new_flags = report.flag_changes.new
-    lines.extend(f"- {text}" for text in _display_flags(new_flags))
+    lines.extend(f"- {text}" for text in _display_flags(new_flags, len(report.rows)))
     if all(flag.key == "nothing_needs_attention" for flag in report.flags):
         lines.append("- Nothing needs attention.")
     lines.append("Still active:")
-    lines.extend(f"- {text}" for text in _display_flags(report.flag_changes.continuing))
+    lines.extend(f"- {text}" for text in _display_flags(report.flag_changes.continuing, len(report.rows)))
     if not report.flag_changes.continuing:
         lines.append("- None.")
     lines.append("Cleared:")
-    lines.extend(f"- {text}" for text in _display_flags(report.flag_changes.cleared))
+    lines.extend(f"- {text}" for text in _display_flags(report.flag_changes.cleared, len(report.rows)))
     if not report.flag_changes.cleared:
         lines.append("- None.")
     lines.append("")
@@ -621,7 +625,7 @@ def render_html(report: PortfolioReport) -> str:
             f"<li>{html.escape(item)}</li>" for item in items
         ) + "</ul>"
 
-    new_values = _display_flags(report.flag_changes.new)
+    new_values = _display_flags(report.flag_changes.new, len(report.rows))
     if all(flag.key == "nothing_needs_attention" for flag in report.flags):
         new_values = ["Nothing needs attention."]
     first_run_note = (
@@ -631,8 +635,8 @@ def render_html(report: PortfolioReport) -> str:
     )
     flags = (
         group("New since last run", new_values)
-        + group("Still active", _display_flags(report.flag_changes.continuing))
-        + group("Cleared", _display_flags(report.flag_changes.cleared))
+        + group("Still active", _display_flags(report.flag_changes.continuing, len(report.rows)))
+        + group("Cleared", _display_flags(report.flag_changes.cleared, len(report.rows)))
     )
     def table_section(title: str, headers: list[str], rows: list[list[str]]) -> str:
         header_html = "".join(f"<th>{html.escape(item)}</th>" for item in headers)
