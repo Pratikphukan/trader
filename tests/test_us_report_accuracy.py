@@ -542,8 +542,6 @@ def test_new_market_and_stock_metrics_render_in_compact_email_tables():
 
     text = render_text(report)
     rendered_html = render_html(report)
-    table_headers = re.findall(r"<thead><tr>(.*?)</tr></thead>", rendered_html)
-
     assert "50d avg / distance" in text and "$100.00 (+10.0%)" in text
     assert "$120.00 (-8.3%)" in text and "$132.00 (+20.0%)" in text
     assert "VIX 20.00 (+1.20 pts, +6.4%)" in text
@@ -552,8 +550,8 @@ def test_new_market_and_stock_metrics_render_in_compact_email_tables():
     assert "MSFT: average EPS surprise +10.0% over the last 1 quarter; beat 1 of 1" in text
     assert "actual EPS" not in text
     assert "$data missing" not in text and "$data missing" not in rendered_html
-    assert len(table_headers) == 2
-    assert all(header.count("<th>") <= 6 for header in table_headers)
+    assert "<thead>" not in rendered_html
+    assert "50-day average" in rendered_html and "200-day average" in rendered_html
     assert "Price, trend, and target metrics" in rendered_html
     assert "Portfolio and business metrics" in rendered_html
 
@@ -778,6 +776,31 @@ def _patch_sheet_cli(monkeypatch, *, send=None, write=None, history_available=Tr
     else:
         monkeypatch.setattr(cli, "send_report", lambda *args: None)
     return cli, writes
+
+
+def test_email_html_preview_requires_dry_run_and_does_not_send_or_write(tmp_path, monkeypatch, capsys):
+    emails = []
+    cli, writes = _patch_sheet_cli(
+        monkeypatch,
+        send=lambda report, *_args: emails.append(render_html(report)),
+    )
+    output_path = tmp_path / "report.html"
+    monkeypatch.setenv("GMAIL_ADDRESS", "sender@example.com")
+    monkeypatch.setenv("GMAIL_APP_PASSWORD", "mail-secret-sentinel")
+    monkeypatch.setenv("EMAIL_TO", "recipient@example.com")
+
+    assert cli.main(["email", "--dry-run", "--html-out", str(output_path)]) == 0
+    captured = capsys.readouterr()
+    assert "HTML preview written to" in captured.out
+    assert "<html>" in output_path.read_text()
+    assert writes == []
+    assert emails == []
+
+    assert cli.main(["email", "--html-out", str(output_path)]) == 2
+    failed = capsys.readouterr()
+    assert "--html-out requires --dry-run" in failed.err
+    assert writes == []
+    assert emails == []
 
 
 def test_sheet_check_and_email_dry_run_are_read_only_and_keep_sheet_values_out_of_logs(monkeypatch, capsys):

@@ -1,7 +1,6 @@
 """Pure report construction and text/HTML rendering for the daily US report."""
 from __future__ import annotations
 
-import html
 from dataclasses import dataclass
 from datetime import date, datetime
 from collections import Counter
@@ -619,88 +618,6 @@ def render_text(report: PortfolioReport) -> str:
 
 
 def render_html(report: PortfolioReport) -> str:
-    def group(title: str, values: list[str]) -> str:
-        items = values or ["None."]
-        return f"<h3>{html.escape(title)}</h3><ul>" + "".join(
-            f"<li>{html.escape(item)}</li>" for item in items
-        ) + "</ul>"
+    from us_invest.email_html import render_html as render_email_html
 
-    new_values = _display_flags(report.flag_changes.new, len(report.rows))
-    if all(flag.key == "nothing_needs_attention" for flag in report.flags):
-        new_values = ["Nothing needs attention."]
-    first_run_note = (
-        "<p>First saved run; current flags are shown as new.</p>"
-        if not report.has_previous_run and any(flag.key != "nothing_needs_attention" for flag in report.flags)
-        else ""
-    )
-    flags = (
-        group("New since last run", new_values)
-        + group("Still active", _display_flags(report.flag_changes.continuing, len(report.rows)))
-        + group("Cleared", _display_flags(report.flag_changes.cleared, len(report.rows)))
-    )
-    def table_section(title: str, headers: list[str], rows: list[list[str]]) -> str:
-        header_html = "".join(f"<th>{html.escape(item)}</th>" for item in headers)
-        row_html = "".join(
-            "<tr>" + "".join(f"<td>{html.escape(cell)}</td>" for cell in cells) + "</tr>"
-            for cells in rows
-        )
-        return (
-            f"<h3>{html.escape(title)}</h3><table border=\"1\" cellpadding=\"4\" cellspacing=\"0\">"
-            f"<thead><tr>{header_html}</tr></thead><tbody>{row_html}</tbody></table>"
-        )
-
-    trend_table = table_section(
-        "Price, trend, and target metrics",
-        ["Symbol", "Price (day; week)", "50d avg / distance", "200d avg / distance", "Analyst target / upside", "From 52w high"],
-        [_trend_cells(row) for row in report.rows],
-    )
-    portfolio_table = table_section(
-        "Portfolio and business metrics",
-        ["Symbol", "Current / target weight", "At least incl. ETFs", "Fundamentals", "P/E history", "Next Earnings"],
-        [_portfolio_cells(row) for row in report.rows],
-    )
-    plan_items: list[str] = []
-    if report.plan is None:
-        plan_items.append(report.plan_error or "Plan could not be built.")
-    elif report.plan.orders:
-        for order in report.plan.orders:
-            plan_items.append(
-                f"BUY {order.symbol}: ${order.amount_usd:,.2f} "
-                f"(about {order.shares:.4f} shares at ${order.price:,.2f}; "
-                f"fee ${order.fee_usd:,.2f})"
-            )
-    else:
-        plan_items.append("No suggested orders.")
-    if report.plan is not None:
-        plan_items.extend(report.plan.notes)
-    plan_html = "".join(f"<li>{html.escape(item)}</li>" for item in plan_items)
-    holdings_date = (
-        report.holdings_last_updated.isoformat() if report.holdings_last_updated else "unknown"
-    )
-    earnings_surprise_items = [_earnings_surprise_summary(row) for row in report.rows]
-    if not earnings_surprise_items:
-        earnings_surprise_items = ["No earnings surprise history was available."]
-    earnings_surprise_html = "".join(
-        f"<li>{html.escape(item)}</li>" for item in earnings_surprise_items
-    )
-    return f"""<!doctype html>
-<html><body>
-<h1>US portfolio daily report — {report.report_date.isoformat()}</h1>
-<p>Portfolio value: {html.escape(_fmt_number(report.total_value_usd, 2, '$'))}<br>
- {html.escape(_market_summary(report))}<br>
-Prices as of: {html.escape(report.prices_as_of.isoformat() if report.prices_as_of else 'data missing')}<br>
-Data quality: {html.escape(report.data_quality or 'data missing')}<br>
-Portfolio value in INR: {html.escape(_fmt_number(report.total_value_inr, 2, ' INR'))} (USD/INR {html.escape(_fmt_number(report.usd_inr_rate, 2))}; recent change {html.escape(_fmt_number(report.usd_inr_change_pct, 1, '%'))})<br>
-Holdings last updated: {html.escape(holdings_date)}<br>
-Business metrics cache age: {html.escape(_fmt_number(report.business_metrics_age_days, 0, ' days'))}</p>
-<h2>Flags</h2>
-{flags}
-{first_run_note}
-<p>History: {html.escape('available' if report.history_available else 'history unavailable')}</p>
-<h2>Portfolio metrics</h2>
-{trend_table}
-{portfolio_table}
-<h2>Recent earnings EPS surprise summary</h2><ul>{earnings_surprise_html}</ul>
-<h2>This month's existing plan</h2><ul>{plan_html}</ul>
-<p>This is a rule-based portfolio report, not financial advice. The report never places orders.</p>
-</body></html>"""
+    return render_email_html(report)

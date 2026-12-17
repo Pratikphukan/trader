@@ -150,6 +150,7 @@ Your files in `data/us_invest/` are git-ignored. Prices come from `yfinance`.
 ```bash
 python -m us_invest check
 python -m us_invest email --dry-run
+python -m us_invest email --dry-run --html-out /tmp/us-report.html
 ```
 
 The report shows portfolio weights, daily and weekly changes, 50-day and
@@ -171,7 +172,9 @@ export EMAIL_TO="you@example.com"
 python -m us_invest email
 ```
 
-The dry run fetches and renders the report but sends no email.
+The dry run fetches and renders the report but sends no email. Use `--html-out`
+to save the styled HTML version locally for preview; it requires `--dry-run`
+and does not write to the Google Sheet.
 
 #### Google Sheet setup for the scheduled report
 
