@@ -123,6 +123,9 @@ def test_weight_bars_clamp_widths_handle_missing_and_share_one_scale():
     assert "width:100.0%" in bar(200, 100)
     assert "width:0.0%" in bar(-20, 100)
     assert "data missing" in bar(None, 100)
+    assert "background:#2563eb" in bar(25, 100, "info")
+    assert "background:#94a3b8" in bar(25, 100, "target")
+    assert "0%" in bar(0, 100, "info")
     assert "<img" not in bar(25, 100)
 
 
@@ -135,6 +138,8 @@ def test_action_box_covers_orders_overweights_no_orders_data_problems_and_plan_e
     assert "Plan: BUY SPY $32.86" in ordered
     assert "Overweight: NVDA." in ordered
     assert "background:#fef3c7" in ordered
+    assert "border-radius:14px" not in ordered
+    assert "<span" not in ordered
 
     no_orders = action_box(_report())
     assert "Plan: no purchase suggested." in no_orders
@@ -218,7 +223,7 @@ def test_holding_cards_render_stock_etf_missing_values_and_overweight_tone():
     assert "NVDA" in card and "$100.00" in card
     assert "▲ +1.2%" in card and "▼ -2.5%" in card
     assert "P/E 7.7 (check Yahoo forward EPS estimate)" in card
-    assert "background:#fef3c7" in card
+    assert "background:#d97706" in card
     assert "50-day average" in card and "200-day average" in card
     assert "At least incl. ETFs" in card and "Next earnings" in card
 
@@ -256,6 +261,7 @@ def test_full_html_is_email_safe_inline_and_keeps_report_information():
     )
     output = render_html(report)
 
+    assert '<meta charset="utf-8">' in output
     assert "<script" not in output.lower()
     assert "<link" not in output.lower()
     assert "<img" not in output.lower()

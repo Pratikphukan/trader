@@ -24,6 +24,14 @@ COLORS = {
     "info": ("#dbeafe", "#1d4ed8"),
     "target": ("#e2e8f0", "#475569"),
 }
+BAR_COLORS = {
+    "good": "#15803d",
+    "warn": "#d97706",
+    "bad": "#dc2626",
+    "muted": "#64748b",
+    "info": "#2563eb",
+    "target": "#94a3b8",
+}
 PAGE = "#f8fafc"
 NAVY = "#0f172a"
 BORDER = "#e2e8f0"
@@ -80,15 +88,18 @@ def bar(pct: float | None, scale: float, tone: str = "info") -> str:
         return badge("data missing", "muted")
     safe_scale = scale if math.isfinite(scale) and scale > 0 else 1.0
     width = max(0.0, min(100.0, pct / safe_scale * 100))
-    background, _ = _tone_style(tone)
-    return (
+    fill = BAR_COLORS.get(tone, BAR_COLORS["muted"])
+    markup = (
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
         'border="0" style="width:100%;height:8px;border-collapse:collapse;'
         'background:#e2e8f0;border-radius:4px;">'
         '<tr><td style="height:8px;width:'
-        f'{width:.1f}%;background:{background};border-radius:4px;"></td>'
+        f'{width:.1f}%;background:{fill};border-radius:4px;"></td>'
         '<td style="height:8px;"></td></tr></table>'
     )
+    if pct == 0:
+        markup += '<div style="margin-top:2px;color:#64748b;font-size:11px;">0%</div>'
+    return markup
 
 
 def _td(content: str, *, width: str | None = None, style: str = "") -> str:
@@ -205,7 +216,9 @@ def action_box(report: PortfolioReport) -> str:
         "warn" if overweights or (report.plan is not None and report.plan.orders) else "good"
     )
     content = "".join(
-        f'<div style="margin:0 0 5px;">{badge(line, tone)}</div>' for line in details
+        f'<div style="margin:0 0 5px;color:{_tone_style(tone)[1]};font-size:13px;line-height:1.4;">'
+        f'{esc(line)}</div>'
+        for line in details
     )
     background, foreground = _tone_style(tone)
     return (
@@ -387,7 +400,8 @@ def render_html(report: PortfolioReport) -> str:
         + _table(cards),
     )
     return (
-        '<!doctype html><html><body style="margin:0;padding:0;background:#f8fafc;">'
+        '<!doctype html><html><head><meta charset="utf-8"></head>'
+        '<body style="margin:0;padding:0;background:#f8fafc;">'
         f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" '
         f'style="width:100%;background:{PAGE};border-collapse:collapse;"><tbody>'
         '<tr><td align="center" style="padding:12px;">'

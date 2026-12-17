@@ -578,7 +578,8 @@ def test_earnings_surprise_summary_flags_large_moves_and_reports_four_quarter_av
     text = render_text(report)
     rendered_html = render_html(report)
     summary = (
-        "GOOGL: average EPS surprise +70.8% over the last 4 quarters; beat 3 of 4; "
+        "GOOGL: average EPS surprise -11.2% over 2 of the last 4 quarters "
+        "(excluding 2 check-source outliers); beat 3 of 4; "
         "check source: 2026-07-22 (+214.2%), 2026-04-29 (+91.6%)"
     )
 

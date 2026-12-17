@@ -464,12 +464,36 @@ def _earnings_surprise_summary(row: ReportRow) -> str:
     if not known:
         return f"{row.symbol}: data missing"
 
-    average = sum(pct for _quarter, pct in known) / len(known)
-    quarter_word = "quarter" if len(known) == 1 else "quarters"
-    summary = (
-        f"{row.symbol}: average EPS surprise {average:+.1f}% over the last "
-        f"{len(known)} {quarter_word}"
-    )
+    outlier_values = [
+        (quarter, pct)
+        for quarter, pct in known
+        if abs(pct) > EARNINGS_SURPRISE_CHECK_THRESHOLD_PCT
+    ]
+    clean_values = [
+        (quarter, pct)
+        for quarter, pct in known
+        if abs(pct) <= EARNINGS_SURPRISE_CHECK_THRESHOLD_PCT
+    ]
+    if clean_values:
+        average = sum(pct for _quarter, pct in clean_values) / len(clean_values)
+        if outlier_values:
+            outlier_word = "outlier" if len(outlier_values) == 1 else "outliers"
+            summary = (
+                f"{row.symbol}: average EPS surprise {average:+.1f}% over "
+                f"{len(clean_values)} of the last {len(known)} quarters "
+                f"(excluding {len(outlier_values)} check-source {outlier_word})"
+            )
+        else:
+            quarter_word = "quarter" if len(known) == 1 else "quarters"
+            summary = (
+                f"{row.symbol}: average EPS surprise {average:+.1f}% over the last "
+                f"{len(known)} {quarter_word}"
+            )
+    else:
+        summary = (
+            f"{row.symbol}: average EPS surprise unavailable; all {len(known)} "
+            "known quarters need source checks"
+        )
 
     beat_results = []
     for quarter, pct in values:
@@ -482,8 +506,7 @@ def _earnings_surprise_summary(row: ReportRow) -> str:
 
     outliers = [
         f"{quarter.date.isoformat()} ({pct:+.1f}%)"
-        for quarter, pct in known
-        if abs(pct) > EARNINGS_SURPRISE_CHECK_THRESHOLD_PCT
+        for quarter, pct in outlier_values
     ]
     if outliers:
         summary += "; check source: " + ", ".join(outliers)
@@ -618,6 +641,7 @@ def render_text(report: PortfolioReport) -> str:
 
 
 def render_html(report: PortfolioReport) -> str:
+    # Keep this import lazy: email_html uses the report's shared private formatters.
     from us_invest.email_html import render_html as render_email_html
 
     return render_email_html(report)
