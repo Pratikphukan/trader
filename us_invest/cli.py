@@ -20,7 +20,7 @@ from us_invest.plan import CASH, Plan, make_plan, portfolio_rows
 from us_invest.prices import fetch_quotes
 from us_invest.metrics import PriceMetrics, fetch_business_metrics, fetch_price_metrics
 from us_invest.mailer import MailerError, send_report
-from us_invest.report import build_report, render_text
+from us_invest.report import build_report, render_html, render_text
 from us_invest import sheet
 
 EXAMPLES = Path(__file__).parent / "examples"
@@ -98,6 +98,10 @@ def _plan(args: argparse.Namespace) -> int:
 
 
 def _daily_report(args: argparse.Namespace) -> int:
+    html_out = getattr(args, "html_out", None)
+    if html_out and not getattr(args, "dry_run", False):
+        raise ValueError("--html-out requires --dry-run.")
+
     sender = os.getenv("GMAIL_ADDRESS", "")
     app_password = os.getenv("GMAIL_APP_PASSWORD", "")
     recipient = os.getenv("EMAIL_TO", "")
@@ -168,6 +172,10 @@ def _daily_report(args: argparse.Namespace) -> int:
         print("Email sent.")
     elif args.command == "email":
         print("Dry run: no email was sent.")
+        if html_out:
+            output_path = Path(html_out)
+            output_path.write_text(render_html(report), encoding="utf-8")
+            print(f"HTML preview written to {output_path}.")
     return 0
 
 
@@ -231,6 +239,11 @@ def build_parser() -> argparse.ArgumentParser:
     email = sub.add_parser("email", help="Email the daily portfolio report")
     email.add_argument("--dry-run", action="store_true", help="Print the report without sending")
     email.add_argument("--cache-path", help="Business-metric cache file")
+    email.add_argument(
+        "--html-out",
+        metavar="FILE",
+        help="Write an HTML preview file; requires --dry-run",
+    )
     email.set_defaults(handler=_daily_report)
 
     sheet_parser = sub.add_parser("sheet", help="Manage the Google Sheets portfolio")
