@@ -262,6 +262,8 @@ def test_full_html_is_email_safe_inline_and_keeps_report_information():
     output = render_html(report)
 
     assert '<meta charset="utf-8">' in output
+    assert output.count("<tr") == output.count("</tr>")
+    assert output.count("<td") == output.count("</td>")
     assert "<script" not in output.lower()
     assert "<link" not in output.lower()
     assert "<img" not in output.lower()

@@ -390,6 +390,7 @@ def render_html(report: PortfolioReport) -> str:
         f'<td style="padding:4px 0;">{_field("History", esc("available" if report.history_available else "history unavailable"))}</td>'
         '</tr><tr>'
         f'<td style="padding:4px 0;">{_field("Business metrics cache age", esc("data missing" if report.business_metrics_age_days is None else f"{report.business_metrics_age_days} days"))}</td>'
+        '</tr>'
     )
 
     flag_content = _section("Flags", _flag_sections(report))
