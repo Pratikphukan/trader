@@ -9,7 +9,7 @@ already use cards, colour badges and a clear header, so you know what better loo
 
 ## What Changes
 
-- **New HTML layout for the email** (the plain-text part stays exactly as it is):
+- **New HTML layout for the email:**
   - **Header band:** report date, portfolio value in USD, the INR value, and the recent change.
   - **Action line:** one coloured box that says what the plan suggests and which holdings are
     overweight. It is built only from data the report already has, so it adds no new advice.
@@ -17,14 +17,17 @@ already use cards, colour badges and a clear header, so you know what better loo
   - **Flags as badges:** grouped by importance, each group with its own colour.
   - **One card per holding:** price with day and week change in green or red, weight bars for
     "now" and "target", trend and fundamentals in a small grid.
-  - **Earnings and plan sections** in the same card style.
+  - **Earnings and plan sections** in the same card style. EPS surprises over ±50% are marked
+    "check source" and excluded from the average; the beat tally still covers all available quarters.
 - **Colour is never the only signal.** Gains and losses also carry a sign and an arrow.
 - **Email-safe HTML only:** table layout, inline styles, no scripts, no external images or fonts.
-  A single column about 600px wide, so it reads on a phone.
+  A single column no wider than 640px, with UTF-8 metadata and balanced table markup.
 - **Preview without sending:** `email --dry-run --html-out FILE` writes the HTML so you can open
   it in a browser before any email goes out.
 
-All numbers, flags, rules and the plain-text email are unchanged.
+The portfolio, market and plan calculations, flags, saved history and sheet behavior are unchanged.
+The earnings surprise average is the exception: source-check outliers are excluded, and the same
+summary is used in the plain-text and HTML reports.
 
 ## Capabilities
 
@@ -33,11 +36,13 @@ All numbers, flags, rules and the plain-text email are unchanged.
 
 ### Modified Capabilities
 
-None. What the report calculates does not change, only how the HTML shows it.
+- `us-report-email-design`: the earnings surprise summary excludes source-check outliers from its
+  average while keeping those quarters visible and preserving the beat tally.
 
 ## Impact
 
-- `us_invest/report.py`: `render_html` hands off to a new module and keeps its signature.
+- `us_invest/report.py`: `render_html` hands off to a new module and keeps its signature; the
+  shared earnings summary excludes source-check outliers from the average.
 - New `us_invest/email_html.py` with the layout helpers.
 - `us_invest/cli.py`: one new option, `--html-out`, on `email --dry-run`.
 - Tests for the HTML. Existing report tests must keep passing.

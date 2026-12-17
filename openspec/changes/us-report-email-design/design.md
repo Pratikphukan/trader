@@ -3,8 +3,9 @@
 ## Approach
 
 Keep `render_html(report)` as the public function, but move the layout into a new module,
-`us_invest/email_html.py`. The module only formats data the report already holds. It does no
-calculation that changes a number or a flag, so the text email and the saved history stay the same.
+`us_invest/email_html.py`. The module formats data the report already holds. In `report.py`, the
+shared earnings summary deliberately excludes source-check outliers from its average; the plain-text
+and HTML reports use the same updated summary. Other calculations, flags and saved history do not change.
 
 Small pure helpers, each easy to test:
 
@@ -25,13 +26,15 @@ Email clients (Gmail, Proton, Outlook) drop or break modern CSS. So:
 - Layout uses nested `<table role="presentation">`, not flexbox or grid.
 - All styles are inline. No `<style>` block that matters, no CSS variables.
 - One column, `max-width: 640px`, centred. Fine on a phone without media queries.
+- Declare `<meta charset="utf-8">` so locally saved previews decode arrows, punctuation and currency symbols.
+- Keep table markup well-formed: every `<tr>` and `<td>` has a matching closing tag.
 - System font stack: `-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif`.
 - No images, fonts or scripts, so nothing is blocked and nothing is tracked.
 - Always set both background and text colours, so automatic dark-mode inversion keeps contrast.
 
 ## Colours and tones
 
-Four tones, each with a background and a text colour:
+Badge tones use a background and a text colour:
 
 | Tone | Use | Background / text |
 |---|---|---|
@@ -39,6 +42,12 @@ Four tones, each with a background and a text colour:
 | warn | overweight, plan orders, earnings soon | `#fef3c7` / `#92400e` |
 | bad | losses, data problems | `#fee2e2` / `#991b1b` |
 | muted | missing values, 52-week and 200-day warnings | `#f1f5f9` / `#475569` |
+| info | neutral weight and trend context | `#dbeafe` / `#1d4ed8` |
+| target | target-related badge | `#e2e8f0` / `#475569` |
+
+Bar fills use stronger colors than badges so they stand out from the `#e2e8f0` track: blue
+`#2563eb` for current weight, amber `#d97706` for overweight current weight, and grey-blue
+`#94a3b8` for target weight. A zero-width bar displays `0%` below the track.
 
 Header band: dark navy `#0f172a` with white text. Page background `#f8fafc`, cards white with a
 thin `#e2e8f0` border.
@@ -56,6 +65,7 @@ Built from existing data only:
 
 Tone: bad if a data problem exists, else warn if orders or overweights exist, else good.
 If the plan could not be built, show `plan_error` and use the bad tone.
+The colored action box contains plain text lines rather than same-color badge pills.
 
 ## Weight bars
 
@@ -85,6 +95,13 @@ look-through weight, fundamentals, P/E history, next earnings. The cell values c
 `_metric_cells` and helpers the text email uses, so they cannot drift apart. The EPS summary and the
 P/E note reuse the existing functions.
 
+## Earnings surprise summary
+
+Use up to the latest four known quarterly surprise percentages. A result whose absolute surprise
+is greater than 50% is marked "check source" and excluded from the average. Keep it visible with its
+date and value. The beat tally still counts every quarter with an available result. If every known
+quarter is a source-check outlier, say the average is unavailable and list the quarters to check.
+
 ## Preview
 
 `email --dry-run --html-out FILE` writes `render_html(report)` to FILE. It requires `--dry-run`,
@@ -98,7 +115,8 @@ so a preview can never send or write to the sheet.
   HTML ("At least incl. ETFs", "Earnings", the grouped flag wording). The table headers can move into
   card labels, so those tests are updated to look for the label text.
 - **Dark theme is out of scope.** Explicit colours keep it readable in dark mode, but it is not designed for it.
-- **No new advice.** The action line restates the plan and the existing flags. It does not add a rule.
+- **No new investment advice.** The action line restates the plan and existing flags; the outlier
+  threshold only qualifies the earnings summary and does not add a buy or sell rule.
 
 ## Assumptions
 

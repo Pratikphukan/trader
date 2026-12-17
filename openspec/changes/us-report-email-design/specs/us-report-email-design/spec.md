@@ -9,6 +9,8 @@ or external fonts.
 - **WHEN** the HTML is rendered
 - **THEN** it contains no `<script>`, `<link>`, `<img>` or `@import`
 - **AND** every style is written inline
+- **AND** it declares UTF-8 so a saved preview displays non-ASCII characters correctly
+- **AND** every opened `<tr>` and `<td>` tag has a matching closing tag
 
 #### Scenario: All text is escaped
 - **WHEN** a symbol, flag, or note contains `<`, `>` or `&`
@@ -85,6 +87,8 @@ earnings date, P/E history, and two weight bars: current and target.
 - **THEN** both bars use one shared scale across all cards
 - **AND** a bar width is clamped between 0 and 100 percent
 - **AND** the current bar uses the warning colour when it is more than 5 points above target
+- **AND** bar fills have enough contrast against the track to be visible
+- **AND** a zero-weight bar is labelled "0%"
 
 #### Scenario: Missing values
 - **WHEN** a value is missing
@@ -103,13 +107,32 @@ disclaimer that the report never places orders.
 - **WHEN** the HTML is rendered
 - **THEN** each item above appears
 
-### Requirement: The plain-text email and report logic are unchanged
-The plain-text part, the subject line, the saved flags and every calculated number SHALL be
-identical to before.
+### Requirement: Earnings surprise outliers are qualified
+The report SHALL average up to the latest four known quarterly EPS surprise percentages whose
+absolute value is no greater than 50%. It SHALL list larger surprises with their dates as "check
+source" and exclude them from the average. The beat tally SHALL still count every quarter with an
+available result. If all known quarters are outliers, the report SHALL say that the average is
+unavailable and list the quarters to check.
 
-#### Scenario: Text part
-- **WHEN** the same report is rendered before and after this change
-- **THEN** `render_text` returns the same text
+#### Scenario: Average with source-check outliers
+- **WHEN** one or more of the latest four known quarter surprises is over 50% or below -50%
+- **THEN** those quarters appear in the "check source" list with their date and surprise value
+- **AND** those quarters are excluded from the average
+- **AND** they remain included in the beat tally when results are available
+
+#### Scenario: All known quarters need source checks
+- **WHEN** every known quarter has an absolute surprise greater than 50%
+- **THEN** the summary says the average is unavailable
+- **AND** it lists the quarters to check
+
+### Requirement: Other report behavior is unchanged
+The subject line, portfolio and market calculations, plan and order calculations, saved flags,
+history writes and sheet behavior SHALL remain unchanged. The text and HTML reports SHALL use the
+same updated earnings surprise summary.
+
+#### Scenario: Shared earnings summary
+- **WHEN** the same report is rendered as plain text and HTML
+- **THEN** both versions show the same earnings surprise average, beat tally and source-check list
 
 ### Requirement: Preview without sending
 `email --dry-run --html-out FILE` SHALL write the HTML to FILE, send nothing, and write nothing to

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from datetime import date, timedelta
 
 import pandas as pd
@@ -20,7 +21,15 @@ from us_invest.metrics import (
     price_metrics_from_history,
 )
 from us_invest.plan import Settings
-from us_invest.report import PortfolioReport, ReportRow, _display_flags, build_report, render_html, render_text
+from us_invest.report import (
+    PortfolioReport,
+    ReportRow,
+    _display_flags,
+    _earnings_surprise_summary,
+    build_report,
+    render_html,
+    render_text,
+)
 from us_invest.sheet import (
     HEADERS,
     SheetDataError,
@@ -586,6 +595,22 @@ def test_earnings_surprise_summary_flags_large_moves_and_reports_four_quarter_av
     assert summary in text
     assert summary in rendered_html
     assert "actual EPS" not in text and "2026-07-22: actual" not in rendered_html
+
+
+def test_earnings_surprise_summary_has_no_average_when_all_quarters_need_source_check():
+    row = replace(
+        _row("GOOGL"),
+        earnings_surprises=(
+            EarningsSurprise(date(2026, 10, 28), 1.0, 2.0, 100.0),
+            EarningsSurprise(date(2026, 7, 22), 1.0, 0.4, -60.0),
+        ),
+    )
+
+    summary = _earnings_surprise_summary(row)
+
+    assert "average EPS surprise unavailable; all 2 known quarters need source checks" in summary
+    assert "; beat 1 of 2; " in summary
+    assert "check source: 2026-10-28 (+100.0%), 2026-07-22 (-60.0%)" in summary
 
 
 class FakeWorksheet:
