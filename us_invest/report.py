@@ -1,6 +1,7 @@
 """Pure report construction and text/HTML rendering for the daily US report."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from collections import Counter
@@ -413,31 +414,51 @@ def _flag_priority(flag: Flag) -> tuple[int, str]:
     return 5, key
 
 
-def _display_flags(flags: tuple[Flag, ...], total_symbols: int) -> list[str]:
-    """Prioritize high-impact flags and collapse repeated 200-day warnings."""
-    ordered = sorted(flags, key=_flag_priority)
-    below_200dma = [flag for flag in ordered if flag.key.startswith("below_200dma:")]
-    if len(below_200dma) < 2:
-        return [flag.text for flag in ordered]
+_DROP_FROM_HIGH = re.compile(r"is (\d+(?:\.\d+)?)% below its 52-week high")
 
-    symbols = sorted(flag.key.split(":", 1)[1] for flag in below_200dma)
+
+def _group_200dma(flags: list[Flag], total_symbols: int) -> str:
+    symbols = sorted(flag.key.split(":", 1)[1] for flag in flags)
     # Only say "All" when every tracked symbol is flagged; a group can hold a subset
     # (for example the "Cleared" group), so len(symbols) is not the portfolio size.
     total = max(total_symbols, len(symbols))
     scope = f"All {total}" if len(symbols) == total else f"{len(symbols)} of {total}"
-    grouped = (
-        f"{scope} tracked symbols are below their 200-day average: "
-        f"{', '.join(symbols)}."
-    )
+    return f"{scope} tracked symbols are below their 200-day average: {', '.join(symbols)}."
+
+
+def _group_52w_high(flags: list[Flag]) -> str | None:
+    """One line, biggest drop first. None when a flag's size cannot be read."""
+    drops = []
+    for flag in flags:
+        match = _DROP_FROM_HIGH.search(flag.text)
+        if match is None:
+            return None
+        drops.append((float(match.group(1)), flag.key.split(":", 1)[1]))
+    drops.sort(key=lambda item: (-item[0], item[1]))
+    return "Below their 52-week high: " + ", ".join(f"{symbol} {pct:.1f}%" for pct, symbol in drops) + "."
+
+
+def _display_flags(flags: tuple[Flag, ...], total_symbols: int) -> list[str]:
+    """Prioritize high-impact flags and collapse repeated 200-day and 52-week warnings."""
+    ordered = sorted(flags, key=_flag_priority)
+    grouped: dict[str, str | None] = {}
+    below_200dma = [flag for flag in ordered if flag.key.startswith("below_200dma:")]
+    if len(below_200dma) >= 2:
+        grouped["below_200dma:"] = _group_200dma(below_200dma, total_symbols)
+    below_52w = [flag for flag in ordered if flag.key.startswith("below_52w_high:")]
+    if len(below_52w) >= 2:
+        text = _group_52w_high(below_52w)
+        if text is not None:
+            grouped["below_52w_high:"] = text
+
     displayed: list[str] = []
-    group_added = False
     for flag in ordered:
-        if flag.key.startswith("below_200dma:"):
-            if not group_added:
-                displayed.append(grouped)
-                group_added = True
-        else:
+        prefix = next((p for p in grouped if flag.key.startswith(p)), None)
+        if prefix is None:
             displayed.append(flag.text)
+        elif grouped[prefix] is not None:
+            displayed.append(grouped[prefix])
+            grouped[prefix] = None  # added once, at the position of the first flag
     return displayed
 
 

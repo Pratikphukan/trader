@@ -410,6 +410,59 @@ def test_grouped_200_day_warning_says_all_only_when_every_symbol_is_flagged():
     ]
 
 
+def _below_high(**drops):
+    return tuple(
+        Flag(f"below_52w_high:{s}", f"{s} is {pct:.1f}% below its 52-week high.")
+        for s, pct in drops.items()
+    )
+
+
+def test_52_week_high_warnings_are_grouped_biggest_drop_first():
+    flags = _below_high(GOOGL=35.7, MSFT=24.5, NVDA=51.0)
+    assert _display_flags(flags, 5) == [
+        "Below their 52-week high: NVDA 51.0%, GOOGL 35.7%, MSFT 24.5%."
+    ]
+
+
+def test_single_52_week_high_warning_is_not_grouped():
+    assert _display_flags(_below_high(NVDA=51.0), 5) == ["NVDA is 51.0% below its 52-week high."]
+
+
+def test_52_week_group_with_unreadable_size_is_left_as_separate_lines():
+    flags = (
+        Flag("below_52w_high:AAA", "AAA is 30.0% below its 52-week high."),
+        Flag("below_52w_high:BBB", "BBB dropped a lot."),
+    )
+    assert _display_flags(flags, 5) == ["AAA is 30.0% below its 52-week high.", "BBB dropped a lot."]
+
+
+def test_both_groups_keep_priority_order_and_other_flags_stay_separate():
+    flags = (
+        *_below_200dma("GOOGL", "MSFT"),
+        *_below_high(GOOGL=35.7, MSFT=24.5),
+        Flag("overweight:NVDA", "NVDA is 19.6% of the portfolio, more than 5 points above target."),
+        Flag("holdings_date_missing", "Holdings have no recorded trade date."),
+    )
+    assert _display_flags(flags, 5) == [
+        "NVDA is 19.6% of the portfolio, more than 5 points above target.",
+        "Holdings have no recorded trade date.",
+        "Below their 52-week high: GOOGL 35.7%, MSFT 24.5%.",
+        "2 of 5 tracked symbols are below their 200-day average: GOOGL, MSFT.",
+    ]
+
+
+def test_52_week_group_shows_in_both_text_and_html_email():
+    flags = _below_high(GOOGL=35.7, MSFT=24.5, NVDA=51.0)
+    report = PortfolioReport(
+        report_date=date(2026, 12, 15), holdings_last_updated=None, total_value_usd=100,
+        vix=None, rows=(), flags=flags, plan=None,
+        flag_changes=FlagChanges(continuing=flags), has_previous_run=True,
+    )
+    for output in (render_text(report), render_html(report)):
+        assert "Below their 52-week high: NVDA 51.0%, GOOGL 35.7%, MSFT 24.5%." in output
+        assert "GOOGL is 35.7% below" not in output
+
+
 def test_single_200_day_warning_is_not_grouped():
     assert _display_flags(_below_200dma("MSFT"), 5) == ["MSFT is below its 200-day average."]
 
