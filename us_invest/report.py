@@ -684,40 +684,28 @@ def _portfolio_cells(row: ReportRow) -> list[str]:
 
 
 def _indicator_summary(row: ReportRow) -> str:
-    pieces = []
     if row.rsi14 is None:
-        pieces.append("RSI not enough history")
+        rsi_text = "RSI n/a"
     elif row.rsi14_10d_ago is None:
-        pieces.append(f"RSI {row.rsi14:.1f} (history building)")
+        rsi_text = f"RSI {row.rsi14:.0f} (building)"
     else:
-        pieces.append(f"RSI {row.rsi14:.1f} (was {row.rsi14_10d_ago:.1f} ten trading days ago)")
+        rsi_text = f"RSI {row.rsi14:.0f} ({row.rsi14_10d_ago:.0f} 10d)"
     if row.moving_average_200 is None or row.price is None:
-        pieces.append("not enough history for 200-day average")
+        average_text = "200d n/a"
     else:
-        relation = "above" if row.price >= row.moving_average_200 else "below"
-        pieces.append(f"{relation} the 200-day average")
-    pieces.append(
-        "MACD data missing"
+        average_text = "above 200d" if row.price >= row.moving_average_200 else "below 200d"
+    macd_text = (
+        "MACD n/a"
         if row.macd is None or row.macd_signal is None
-        else f"MACD {row.macd:.2f} / signal {row.macd_signal:.2f}"
+        else f"MACD {row.macd:+.2f}/{row.macd_signal:+.2f}"
     )
-    pieces.append(
-        "volume ratio data missing"
-        if row.volume_ratio is None
-        else f"volume {row.volume_ratio:.2f}x average"
-    )
-    pieces.append("beta data missing" if row.beta is None else f"beta {row.beta:.2f} vs SPY")
-    pieces.append(
-        "60-day drawdown not enough history"
-        if row.drawdown_60d is None
-        else f"60-day drawdown {row.drawdown_60d:.1f}%"
-    )
-    pieces.append(
-        "20-day volatility not enough history"
-        if row.volatility_20d is None
-        else f"20-day volatility {row.volatility_20d:.1f}% annualized"
-    )
-    return f"{row.symbol}: " + "; ".join(pieces)
+    volume_text = "volume n/a" if row.volume_ratio is None else f"volume {row.volume_ratio:.1f}x"
+    beta_text = "beta n/a" if row.beta is None else f"beta {row.beta:.1f}"
+    drawdown_text = "DD60 n/a" if row.drawdown_60d is None else f"DD60 {row.drawdown_60d:.0f}%"
+    volatility_text = "vol20 n/a" if row.volatility_20d is None else f"vol20 {row.volatility_20d:.0f}% ann."
+    return " · ".join((
+        rsi_text, average_text, macd_text, volume_text, beta_text, drawdown_text, volatility_text
+    ))
 
 
 def render_text(report: PortfolioReport) -> str:
@@ -758,7 +746,7 @@ def render_text(report: PortfolioReport) -> str:
     lines.append("Indicator trends:")
     lines.append(f"Indicator history status: {report.indicator_history_status}")
     for row in report.rows:
-        lines.append(f"- {_indicator_summary(row)}")
+        lines.append(f"- {row.symbol}: {_indicator_summary(row)}")
     lines.append("")
     lines.append("Recent earnings EPS surprise summary:")
     for row in report.rows:

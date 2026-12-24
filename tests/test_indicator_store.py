@@ -90,7 +90,7 @@ def test_ensure_table_creates_schema_and_enables_row_level_security():
     assert conn.commits == 1
 
 
-def test_upsert_replaces_every_snapshot_column_including_null_values():
+def test_upsert_replaces_row_and_preserves_missing_business_snapshots():
     conn = FakeConnection()
 
     inserted = store.upsert_rows(conn, [_row(fwd_pe=None, target_price=None)])
@@ -98,9 +98,10 @@ def test_upsert_replaces_every_snapshot_column_including_null_values():
     assert inserted == 1
     sql, values = conn.executed[0]
     assert "on conflict (date, symbol) do update" in sql.lower()
-    assert "fwd_pe = excluded.fwd_pe" in sql
-    assert "target_price = excluded.target_price" in sql
-    assert "coalesce" not in sql.lower()
+    assert "fwd_pe = coalesce(excluded.fwd_pe, indicator_history.fwd_pe)" in sql
+    assert "target_price = coalesce(excluded.target_price, indicator_history.target_price)" in sql
+    assert "close = excluded.close" in sql
+    assert "sma200 = excluded.sma200" in sql
     assert values[0][-2:] == (None, None)
     assert conn.commits == 1
 
@@ -141,3 +142,19 @@ def test_database_errors_are_wrapped_without_connection_details():
     assert "could not write indicator history" == str(exc.value)
     assert "password" not in str(exc.value)
     assert "db.example" not in str(exc.value)
+
+
+def test_connect_suppresses_original_exception_details(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    def fail_connect(*_args, **_kwargs):
+        raise RuntimeError("db-secret.internal:5432")
+
+    monkeypatch.setitem(sys.modules, "psycopg", SimpleNamespace(connect=fail_connect))
+    with pytest.raises(store.StoreError) as exc:
+        store.connect("postgresql://user:secret@db-secret.internal/db")
+
+    assert "could not connect" in str(exc.value)
+    assert exc.value.__cause__ is None
+    assert exc.value.__suppress_context__ is True

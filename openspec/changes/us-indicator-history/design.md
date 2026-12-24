@@ -15,8 +15,9 @@ Use two separate GitHub Actions jobs. The `indicator-history` job runs
 upserts them before the `email-report` job starts. The email job reads the resulting history,
 builds and sends the report, and never writes indicator history. Give it an `always()`-style
 condition so a failed or skipped history job does not suppress the email. Pass the history job's
-result to the email job so it can say history could not be saved when sync failed. If the history
-read itself fails, the trend line says "history building".
+result to the email job so it can say history could not be saved when sync failed. A missing
+database URL is reported as not configured. If the history read itself fails, the trend line says
+"history building".
 
 The local `email --dry-run` command reads history and renders the report but performs no database
 or Google Sheets writes. The explicit `history sync` command owns inserts and same-day updates.
@@ -69,10 +70,10 @@ create table if not exists indicator_history (
 alter table indicator_history enable row level security;
 ```
 
-- Writes use `insert ... on conflict (date, symbol) do update`, so a rerun replaces the entire row
-  with the later run's values, including snapshot columns.
-- If a snapshot value is missing on a later same-day run, its stored value becomes `NULL`; the
-  earlier snapshot is not retained.
+- Writes use `insert ... on conflict (date, symbol) do update`, so a rerun replaces price-based
+  values with the later run's values.
+- Forward P/E and target price use `coalesce` on update: a fresh value replaces the old value,
+  while a missing value keeps the last known snapshot instead of erasing it.
 - The job connects as the table owner (the `postgres` role through the pooler), which is not
   subject to Row Level Security. RLS stays on so the table is closed to the public API.
 
@@ -101,8 +102,8 @@ alter table indicator_history enable row level security;
 ## Trend line and flags
 
 - Read the last 12 trading days per symbol in one query.
-- Trend line compares today's RSI with the row about 10 trading days back, and says whether
-  price is above or below its 200-day average.
+- Keep each trend line compact for email. Use short labels for RSI and its 10-day comparison,
+  200-day relation, MACD/signal, volume ratio, beta, 60-day drawdown, and annualized 20-day volatility.
 - Cross flag: previous close vs previous SMA 200, and latest close vs latest SMA 200 (needs two
   stored rows or the table computed in memory, which we have).
 - Flags go through `Flag` and `diff_flags` like today's flags, so "New" and "Cleared" work.

@@ -19,7 +19,7 @@ history SHALL be empty, never an estimate.
 - **WHEN** a symbol has no price changes in the RSI window
 - **THEN** RSI is empty instead of dividing by zero
 
-### Scenario: Gains without losses
+#### Scenario: Gains without losses
 - **WHEN** the RSI window has gains and no losses
 - **THEN** RSI is 100; when it has losses and no gains, RSI is 0
 
@@ -34,12 +34,13 @@ write for the same date and symbol SHALL replace the earlier row.
 #### Scenario: Run twice on one day
 - **WHEN** the job runs twice with the same latest price date
 - **THEN** the table still has one row per symbol for that date
-- **AND** the row holds the values from the later run
+- **AND** price-based values are replaced by the later run
+- **AND** a new non-empty snapshot value replaces its previous value
 
 #### Scenario: Later same-day snapshot is missing
 - **WHEN** a later run upserts a row for the same date with a missing forward P/E or target price
-- **THEN** the whole row is replaced
-- **AND** the missing snapshot field is stored as empty instead of keeping the earlier value
+- **THEN** other row values are replaced by the later run
+- **AND** the last non-empty forward P/E or target price remains stored
 
 #### Scenario: Stale prices
 - **WHEN** the latest price date is before the report date
@@ -82,7 +83,7 @@ or fails.
 #### Scenario: History secret missing
 - **WHEN** `SUPABASE_DB_URL` is not set
 - **THEN** the history-sync job is skipped without an error
-- **AND** the email job still runs and reports that history could not be saved
+- **AND** the email job still runs and reports history as not configured
 
 #### Scenario: Email dry-run
 - **WHEN** `email --dry-run` runs with `SUPABASE_DB_URL` configured
@@ -99,13 +100,13 @@ unreachable.
 - **THEN** the text never contains the connection string or the password
 
 ### Requirement: Show the trend and clear events in the report
-The report SHALL show one short trend line per stock using the stored history, and SHALL raise
+The report SHALL show one compact trend line per stock using the stored history, and SHALL raise
 a flag only for a clear event: price crosses below the 200-day average, RSI above 70 or below
 30, or volume ratio above 2.
 
 #### Scenario: Trend line
 - **WHEN** a symbol has a stored RSI from about ten trading days ago
-- **THEN** its line reads like "RSI 54 (was 61 ten days ago), above the 200-day average"
+- **THEN** its line reads like "RSI 54 (61 10d) · above 200d · MACD +1.20/+0.80 · volume 1.2x · beta 1.0 · DD60 -5% · vol20 20% ann."
 
 #### Scenario: No earlier history
 - **WHEN** a symbol has no stored value from ten days ago

@@ -68,8 +68,6 @@ def _read_indicator_history(symbols: list[str]) -> tuple[list[dict], str]:
     url = os.getenv("SUPABASE_DB_URL", "").strip()
     sync_result = os.getenv("INDICATOR_HISTORY_SYNC_RESULT", "").strip().lower()
     if not url:
-        if sync_result in {"failure", "skipped", "cancelled"}:
-            return [], "history could not be saved"
         return [], "not configured"
     connection = None
     try:

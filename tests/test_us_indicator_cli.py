@@ -106,3 +106,29 @@ def test_email_dry_run_reads_but_never_writes_indicator_history(tmp_path, monkey
     assert calls == [("connect", "test-database-url"), ("read", 12)]
     assert "Indicator history status: available" in captured.out
     assert "Dry run: no email was sent." in captured.out
+
+
+def test_missing_database_url_reports_not_configured_even_when_sync_was_skipped(monkeypatch):
+    import us_invest.cli as cli
+
+    monkeypatch.delenv("SUPABASE_DB_URL", raising=False)
+    monkeypatch.setenv("INDICATOR_HISTORY_SYNC_RESULT", "skipped")
+
+    rows, status = cli._read_indicator_history(["MSFT"])
+
+    assert rows == []
+    assert status == "not configured"
+
+
+def test_configured_database_with_skipped_sync_reports_history_failure(monkeypatch):
+    import us_invest.cli as cli
+
+    monkeypatch.setenv("SUPABASE_DB_URL", "test-database-url")
+    monkeypatch.setenv("INDICATOR_HISTORY_SYNC_RESULT", "skipped")
+    monkeypatch.setattr(cli.store, "connect", lambda _url: object())
+    monkeypatch.setattr(cli.store, "read_recent", lambda *_args, **_kwargs: [])
+
+    rows, status = cli._read_indicator_history(["MSFT"])
+
+    assert rows == []
+    assert status == "history could not be saved"

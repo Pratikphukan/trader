@@ -55,7 +55,7 @@ def connect(url: str):
     try:
         return psycopg.connect(safe_url, connect_timeout=10, prepare_threshold=None)
     except Exception as exc:
-        raise StoreError("could not connect to indicator history database") from exc
+        raise StoreError("could not connect to indicator history database") from None
 
 
 def ensure_table(conn: Any) -> None:
@@ -139,7 +139,13 @@ def upsert_rows(conn: Any, rows: Iterable[Mapping[str, Any]]) -> int:
     columns = ", ".join(FIELDS)
     placeholders = ", ".join(["%s"] * len(FIELDS))
     assignments = ", ".join(
-        f"{field} = excluded.{field}" for field in FIELDS if field not in {"date", "symbol"}
+        (
+            f"{field} = coalesce(excluded.{field}, indicator_history.{field})"
+            if field in {"fwd_pe", "target_price"}
+            else f"{field} = excluded.{field}"
+        )
+        for field in FIELDS
+        if field not in {"date", "symbol"}
     )
     sql = (
         f"insert into {TABLE} ({columns}) values ({placeholders}) "

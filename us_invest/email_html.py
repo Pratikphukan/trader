@@ -356,7 +356,9 @@ def _indicator_section(report: PortfolioReport) -> str:
     ]
     items.extend(
         f'<tr><td style="padding:5px 0;border-top:1px solid {BORDER};">'
-        f'{_field(row.symbol, esc(_indicator_summary(row)))}</td></tr>'
+        f'<span style="display:block;color:{SUBTLE};font-size:11px;line-height:1.3;">{esc(row.symbol)}</span>'
+        f'<span style="display:block;color:{TEXT};font-size:12px;line-height:1.4;overflow-wrap:anywhere;">'
+        f'{esc(_indicator_summary(row))}</span></td></tr>'
         for row in report.rows
     )
     return _section("Indicator trends", _table("".join(items)))

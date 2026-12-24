@@ -708,9 +708,10 @@ def test_indicator_summary_and_event_flags_use_saved_history():
 
     row = report.rows[0]
     assert row.rsi14_10d_ago == 61.0
-    assert "RSI 75.0 (was 61.0 ten trading days ago)" in render_text(report)
-    assert "RSI 75.0 (was 61.0 ten trading days ago)" in render_html(report)
-    assert "below the 200-day average" in render_text(report)
+    compact_line = "RSI 75 (61 10d) · below 200d · MACD +2.20/+1.80"
+    assert compact_line in render_text(report)
+    assert compact_line in render_html(report)
+    assert "volume 2.5x · beta 1.1 · DD60 -12% · vol20 25% ann." in render_html(report)
     assert {
         "rsi_overbought:MSFT",
         "volume_spike:MSFT",
@@ -738,8 +739,8 @@ def test_indicator_history_building_and_short_history_are_explicit():
     )
 
     rendered = render_text(report)
-    assert "RSI not enough history" in rendered
-    assert "not enough history for 200-day average" in rendered
+    assert "RSI n/a" in rendered
+    assert "200d n/a" in rendered
 
 
 class FakeWorksheet:

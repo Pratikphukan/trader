@@ -16,8 +16,9 @@ works for hand-edited inputs, but it is a poor place for a log that grows every 
 - **New store:** a Postgres database on Supabase (free plan) holds an `indicator_history` table,
   one row per date and symbol. The daily job connects with the `SUPABASE_DB_URL` secret.
 - **Separate history job:** a dedicated job syncs indicator history before the email job. It
-  inserts new date/symbol rows and replaces the entire row on a same-day rerun, including snapshot
-  columns, so there are never duplicates. The email job only reads history.
+  inserts new date/symbol rows and replaces price-based values on a same-day rerun. Missing
+  forward P/E or target-price values preserve the last known snapshot, so there are never duplicate
+  date/symbol rows. The email job only reads history.
 - **60-day backfill:** the first run fills the last 60 days of price-based columns from the
   price history. Snapshot columns (forward P/E, analyst target) start empty and fill from the
   day this ships.

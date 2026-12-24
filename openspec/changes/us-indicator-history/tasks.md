@@ -14,7 +14,7 @@
 ## 3. Storage
 
 - [x] 3.1 Add `psycopg[binary]` to `requirements.txt`
-- [x] 3.2 Add `us_invest/store.py` with `connect(url)`, `ensure_table(conn)`, `read_recent(conn, symbols, days)`, `symbols_without_rows(conn, symbols)`, `upsert_rows(conn, rows)`; use `on conflict (date, symbol) do update` to replace the whole row, including NULL snapshot values; verify tests with a fake connection that check the SQL, the parameters, and that a rerun replaces a row
+- [x] 3.2 Add `us_invest/store.py` with `connect(url)`, `ensure_table(conn)`, `read_recent(conn, symbols, days)`, `symbols_without_rows(conn, symbols)`, `upsert_rows(conn, rows)`; use `on conflict (date, symbol) do update` to replace price-based values and preserve existing P/E/target snapshots when the new values are NULL; verify tests with a fake connection that check the SQL, the parameters, and that a rerun replaces a row
 - [x] 3.3 Verify an error test: a bad URL and a failing connection raise a clear `StoreError` whose text contains neither the URL nor the password
 - [x] 3.4 Create the table and enable Row Level Security through `ensure_table`; verify the SQL contains `enable row level security`
 
@@ -33,7 +33,7 @@
 
 ## 6. Check on real data
 
-- [ ] 6.1 Run `python -m us_invest history sync` with `SUPABASE_DB_URL` set locally; verify rows appear in Supabase and a second run replaces the entire row per symbol/date, including missing snapshot values. Confirm `email --dry-run` does not write to the database
+- [ ] 6.1 Run `python -m us_invest history sync` with `SUPABASE_DB_URL` set locally; verify rows appear in Supabase and a second run replaces price-based values per symbol/date while preserving stored P/E/target values when the new snapshot values are missing. Confirm `email --dry-run` does not write to the database
 - [ ] 6.2 Verify a short-history symbol (ANT) has empty `sma200` and the report says "not enough history"
 - [ ] 6.3 Run the GitHub workflow by hand (`workflow_dispatch`); verify the email arrives and the table has the new rows
 - [x] 6.4 Add a short README section: the secret name, how to read the table, that the Session pooler string is required, and that history sync runs separately from email
