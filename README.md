@@ -160,7 +160,21 @@ implied upside, recent EPS surprises, VIX level and daily change, and the US
 and the **unchanged output of the monthly plan**. A weekly-jump flag repeats
 the plan's existing “Wait” rule. The report never changes holdings or places
 orders. Yahoo Finance is an unofficial source; missing or stale data is shown
-as unavailable.
+as unavailable. Indicator history is kept in a private Supabase Postgres table. Set
+`SUPABASE_DB_URL` to the Supabase **Session pooler** connection string to enable it. The
+GitHub Actions workflow runs `python -m us_invest history sync` in its own job before the
+email job. That writer job backfills up to 60 trading days for new symbols and replaces the
+whole row when a symbol/date is synced again, including replacing old snapshot values with
+NULL when the new run has no value. The email job only reads history and still runs if sync
+fails or is skipped. To sync locally, export `SUPABASE_DB_URL` and run:
+
+```bash
+python -m us_invest history sync
+```
+
+The table is named `indicator_history`; query it from Supabase SQL Editor or your SQL client.
+It is protected by Row Level Security, and this tool accesses it with the server-side database
+URL. Keep that URL in GitHub Actions secrets and out of source control.
 
 For local email, create a Gmail app password and set these environment
 variables in your shell (never commit them):

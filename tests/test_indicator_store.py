@@ -1,0 +1,143 @@
+from datetime import date
+
+import pytest
+
+from us_invest import store
+
+
+class FakeCursor:
+    def __init__(self, connection):
+        self.connection = connection
+        self.description = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def execute(self, sql, params=()):
+        self.connection.executed.append((sql, params))
+
+    def executemany(self, sql, values):
+        self.connection.executed.append((sql, list(values)))
+
+    def fetchall(self):
+        return self.connection.rows
+
+
+class FakeConnection:
+    def __init__(self, rows=()):
+        self.rows = list(rows)
+        self.executed = []
+        self.commits = 0
+
+    def cursor(self):
+        cursor = FakeCursor(self)
+        cursor.description = [
+            (name,) for name in (
+                "date", "symbol", "close", "sma50", "sma200", "rsi14", "macd",
+                "macd_signal", "volume_ratio", "beta", "drawdown_60d",
+                "volatility_20d", "fwd_pe", "target_price",
+            )
+        ]
+        return cursor
+
+    def commit(self):
+        self.commits += 1
+
+
+def _row(**overrides):
+    row = {
+        "date": date(2026, 12, 23),
+        "symbol": "MSFT",
+        "close": 500.0,
+        "sma50": 490.0,
+        "sma200": 450.0,
+        "rsi14": 55.0,
+        "macd": 1.2,
+        "macd_signal": 0.8,
+        "volume_ratio": 1.1,
+        "beta": 1.2,
+        "drawdown_60d": -5.0,
+        "volatility_20d": 20.0,
+        "fwd_pe": 30.0,
+        "target_price": 540.0,
+    }
+    row.update(overrides)
+    return row
+
+
+def test_connection_url_requires_ssl_and_rejects_bad_urls_without_echoing_them():
+    assert "sslmode=require" in store._connection_url("postgresql://user:secret@host/db")
+    url = "bad-user:private-password"
+    with pytest.raises(store.StoreError) as exc:
+        store.connect(url)
+    assert "could not parse" in str(exc.value)
+    assert url not in str(exc.value)
+    assert "private-password" not in str(exc.value)
+
+
+def test_ensure_table_creates_schema_and_enables_row_level_security():
+    conn = FakeConnection()
+
+    store.ensure_table(conn)
+
+    sql = " ".join(query for query, _params in conn.executed).lower()
+    assert "create table if not exists indicator_history" in sql
+    assert "primary key (date, symbol)" in sql
+    assert "enable row level security" in sql
+    assert conn.commits == 1
+
+
+def test_upsert_replaces_every_snapshot_column_including_null_values():
+    conn = FakeConnection()
+
+    inserted = store.upsert_rows(conn, [_row(fwd_pe=None, target_price=None)])
+
+    assert inserted == 1
+    sql, values = conn.executed[0]
+    assert "on conflict (date, symbol) do update" in sql.lower()
+    assert "fwd_pe = excluded.fwd_pe" in sql
+    assert "target_price = excluded.target_price" in sql
+    assert "coalesce" not in sql.lower()
+    assert values[0][-2:] == (None, None)
+    assert conn.commits == 1
+
+
+def test_read_recent_limits_each_symbol_and_maps_rows_to_dicts():
+    values = (
+        date(2026, 12, 23), "MSFT", 500.0, 490.0, 450.0, 55.0, 1.2, 0.8,
+        1.1, 1.2, -5.0, 20.0, 30.0, 540.0,
+    )
+    conn = FakeConnection([values])
+
+    rows = store.read_recent(conn, ["msft"], days=12)
+
+    assert rows == [{
+        "date": date(2026, 12, 23), "symbol": "MSFT", "close": 500.0,
+        "sma50": 490.0, "sma200": 450.0, "rsi14": 55.0, "macd": 1.2,
+        "macd_signal": 0.8, "volume_ratio": 1.1, "beta": 1.2,
+        "drawdown_60d": -5.0, "volatility_20d": 20.0, "fwd_pe": 30.0,
+        "target_price": 540.0,
+    }]
+    sql, params = conn.executed[0]
+    assert "row_number() over (partition by symbol order by date desc)" in sql
+    assert params == (["MSFT"], 12)
+
+
+def test_database_errors_are_wrapped_without_connection_details():
+    class BrokenCursor(FakeCursor):
+        def executemany(self, _sql, _values):
+            raise RuntimeError("postgres://user:password@db.example/private")
+
+    class BrokenConnection(FakeConnection):
+        def cursor(self):
+            return BrokenCursor(self)
+
+    with pytest.raises(store.StoreError) as exc:
+        store.upsert_rows(BrokenConnection(), [_row()])
+
+    assert "could not write indicator history" == str(exc.value)
+    assert "password" not in str(exc.value)
+    assert "db.example" not in str(exc.value)

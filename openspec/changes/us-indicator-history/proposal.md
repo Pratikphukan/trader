@@ -15,15 +15,18 @@ works for hand-edited inputs, but it is a poor place for a log that grows every 
   volatility. SMA 50, SMA 200 and drop from the 52-week high are reused.
 - **New store:** a Postgres database on Supabase (free plan) holds an `indicator_history` table,
   one row per date and symbol. The daily job connects with the `SUPABASE_DB_URL` secret.
-- **Daily write:** each run saves one row per tracked symbol. A rerun on the same date replaces
-  that row, so there are never duplicates.
+- **Separate history job:** a dedicated job syncs indicator history before the email job. It
+  inserts new date/symbol rows and replaces the entire row on a same-day rerun, including snapshot
+  columns, so there are never duplicates. The email job only reads history.
 - **60-day backfill:** the first run fills the last 60 days of price-based columns from the
   price history. Snapshot columns (forward P/E, analyst target) start empty and fill from the
   day this ships.
 - **Email:** one short trend line per stock, and flags only for clear events (price crosses
   below the 200-day average, RSI above 70 or below 30, volume above 2x average).
 - **Safe failure:** if the database is down or the secret is missing, the report still sends
-  and says history could not be saved. The email never depends on the database.
+  and says history could not be saved. The email never depends on the database. The local
+  `email --dry-run` command reads history but does not update the database or Sheets; the separate
+  history job owns all inserts and updates.
 - **Unchanged:** `Targets`, `Holdings`, `Settings`, `PE_History`, `Flags_Last` and `Run_Log`
   stay in Google Sheets. Moving them is a separate, later decision.
 
@@ -43,8 +46,10 @@ inside the new capability.
 - New `us_invest/indicators.py` (pure math) and `us_invest/store.py` (Postgres read and write).
 - `us_invest/metrics.py`: keep the price history frame long enough for the new indicators.
 - `us_invest/report.py`, `us_invest/email_html.py`: trend lines and flags.
-- `us_invest/cli.py`: write history after the report is built, never before sending.
+- `us_invest/cli.py`: add a `history sync` writer command; keep the `email` command read-only with
+  respect to indicator history.
 - `requirements.txt`: add `psycopg[binary]`.
-- `.github/workflows/us-daily-report.yml`: pass `SUPABASE_DB_URL` as an environment variable.
+- `.github/workflows/us-daily-report.yml`: run a history-sync job before a separate email job;
+  the email job must still run if history sync fails. Pass `SUPABASE_DB_URL` as an environment variable.
 - New secret `SUPABASE_DB_URL` (already saved in GitHub). No database password is stored in the
   repository or in the logs.

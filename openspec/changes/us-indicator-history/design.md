@@ -10,10 +10,16 @@ Three small pieces, each easy to test alone:
    rest of the code uses, so the storage can change later.
 3. Wiring in `cli.py`, `report.py` and `email_html.py`.
 
-Order inside `email`: build the report, **send it**, then write history. History is a bonus. A
-database problem can never stop the email. (The trend line needs yesterday's rows, so history is
-read before the report is built, with a short timeout. If the read fails, the line says "history
-building".)
+Use two separate GitHub Actions jobs. The `indicator-history` job runs
+`python -m us_invest history sync`: it reads prior history, computes current and backfill rows, and
+upserts them before the `email-report` job starts. The email job reads the resulting history,
+builds and sends the report, and never writes indicator history. Give it an `always()`-style
+condition so a failed or skipped history job does not suppress the email. Pass the history job's
+result to the email job so it can say history could not be saved when sync failed. If the history
+read itself fails, the trend line says "history building".
+
+The local `email --dry-run` command reads history and renders the report but performs no database
+or Google Sheets writes. The explicit `history sync` command owns inserts and same-day updates.
 
 ## Prices
 
@@ -26,12 +32,12 @@ beta reuses its prices. If SPY is missing, beta is empty.
 
 | Indicator | Formula | Needs |
 |---|---|---|
-| RSI 14 | Wilder smoothing of gains and losses over 14 days. `100 - 100 / (1 + avg_gain / avg_loss)`. Empty if both are 0. | 15+ closes |
+| RSI 14 | Wilder smoothing of gains and losses over 14 days. `100 - 100 / (1 + avg_gain / avg_loss)`. Empty for a flat window; 100 with gains and no losses; 0 with losses and no gains. | 15+ closes |
 | MACD | `EMA12 - EMA26`, signal = `EMA9` of MACD | 35+ closes |
 | Volume ratio | latest volume / mean of previous 20 volumes | 21+ rows with volume |
 | Beta | covariance of daily returns with SPY / variance of SPY returns, 1 year | 60+ shared days |
 | Max drawdown 60d | worst `close / running max - 1` in the last 60 closes | 60 closes |
-| Volatility 20d | standard deviation of 20 daily returns | 21+ closes |
+| Volatility 20d | standard deviation of 20 daily returns, annualized by `sqrt(252)` and shown as a percentage | 21+ closes |
 
 SMA 50, SMA 200 and drop from the 52-week high are computed per day from the same table. This is
 what makes the 60-day backfill possible: for each of the last 60 days the indicators use only
@@ -63,10 +69,10 @@ create table if not exists indicator_history (
 alter table indicator_history enable row level security;
 ```
 
-- Writes use `insert ... on conflict (date, symbol) do update`, so a rerun replaces the row.
-- Snapshot columns use `coalesce(excluded.value, indicator_history.value)` on update so a rerun
-  with missing data does not erase a good value. (Open point: decide in review if the later run
-  should always win.)
+- Writes use `insert ... on conflict (date, symbol) do update`, so a rerun replaces the entire row
+  with the later run's values, including snapshot columns.
+- If a snapshot value is missing on a later same-day run, its stored value becomes `NULL`; the
+  earlier snapshot is not retained.
 - The job connects as the table owner (the `postgres` role through the pooler), which is not
   subject to Row Level Security. RLS stays on so the table is closed to the public API.
 
@@ -87,9 +93,10 @@ alter table indicator_history enable row level security;
 
 - Per symbol, ask the table for the earliest and latest stored date.
 - If the symbol has no rows, compute indicators for each of the last 60 trading days from the
-  year of prices and write them in one batch.
+  year of prices and write them in one batch from the history-sync job.
 - Otherwise write only the latest price date.
 - Snapshot columns are written only for the latest date.
+- The email job never inserts or updates rows; it reads whatever the history-sync job completed.
 
 ## Trend line and flags
 
@@ -105,7 +112,7 @@ alter table indicator_history enable row level security;
 
 | Risk | Decision |
 |---|---|
-| Database down at run time | Skip writing, send the email, add one line. Never fail the job for this. |
+| Database down at run time | History sync reports failure; the dependent email job still runs and adds one status line. |
 | Supabase free project pauses after inactivity | A daily run counts as activity. If it still pauses, the next run reports the failure in the email. |
 | Duplicate rows | Primary key plus upsert. |
 | Secret leaks in logs | No URL printing. Tests check error text for the URL and password. |

@@ -10,7 +10,7 @@ import math
 import os
 import tempfile
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -28,6 +28,7 @@ class PriceMetrics:
     error: str | None = None
     day_change: float | None = None
     moving_average_50: float | None = None
+    price_history: Any | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -105,6 +106,9 @@ def price_metrics_from_history(symbol: str, history: Any) -> PriceMetrics:
         if high_52week is None:
             high_52week = _finite_number(close.iloc[-252:].max())
 
+        history_columns = [column for column in ("Close", "Volume") if column in history]
+        price_history = history.loc[:, history_columns].copy()
+
         raw_as_of = history.index[-1]
         if hasattr(raw_as_of, "date"):
             as_of = raw_as_of.date()
@@ -123,6 +127,7 @@ def price_metrics_from_history(symbol: str, history: Any) -> PriceMetrics:
             moving_average_200=moving_average,
             high_52week=high_52week,
             as_of=as_of,
+            price_history=price_history,
         )
     except Exception as exc:
         return PriceMetrics(symbol=symbol, error=str(exc)[:240])
@@ -261,7 +266,9 @@ def parse_earnings_surprises(frame: Any, *, limit: int = 4) -> tuple[EarningsSur
     return tuple(parsed[:limit]) or None
 
 
-def _optional_business_data(ticker: Any) -> tuple[dict[str, float] | None, date | None]:
+def _optional_business_data(
+    ticker: Any, *, today: date | None = None
+) -> tuple[dict[str, float] | None, date | None]:
     """Read best-effort ETF holdings and the next upcoming earnings date."""
     top_holdings: dict[str, float] | None = None
     earnings_date: date | None = None
@@ -270,7 +277,7 @@ def _optional_business_data(ticker: Any) -> tuple[dict[str, float] | None, date 
     except Exception:
         pass
     try:
-        earnings_date = parse_next_earnings_date(ticker.calendar)
+        earnings_date = parse_next_earnings_date(ticker.calendar, today=today)
     except Exception:
         pass
     return top_holdings, earnings_date
@@ -393,7 +400,7 @@ def fetch_business_metrics(
                     sleep(0.5)
         metric = _business_from_info(symbol, info)
         if ticker is not None:
-            holdings, earnings = _optional_business_data(ticker)
+            holdings, earnings = _optional_business_data(ticker, today=current.date())
             earnings_surprises = _optional_earnings_surprises(ticker)
             metric = BusinessMetrics(
                 **{

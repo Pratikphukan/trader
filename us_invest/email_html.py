@@ -11,6 +11,7 @@ from us_invest.report import (
     _display_flags,
     _earnings_surprise_summary,
     _flag_priority,
+    _indicator_summary,
     _metric_cells,
     _portfolio_cells,
 )
@@ -348,6 +349,19 @@ def _earnings_section(report: PortfolioReport) -> str:
     return _section("Earnings", _table(items))
 
 
+def _indicator_section(report: PortfolioReport) -> str:
+    items = [
+        '<tr><td style="padding:0 0 6px;color:#64748b;font-size:12px;">'
+        f'{esc("History status: " + report.indicator_history_status)}</td></tr>'
+    ]
+    items.extend(
+        f'<tr><td style="padding:5px 0;border-top:1px solid {BORDER};">'
+        f'{_field(row.symbol, esc(_indicator_summary(row)))}</td></tr>'
+        for row in report.rows
+    )
+    return _section("Indicator trends", _table("".join(items)))
+
+
 def _plan_section(report: PortfolioReport) -> str:
     items: list[str] = []
     if report.plan is None:
@@ -389,6 +403,8 @@ def render_html(report: PortfolioReport) -> str:
         '</tr><tr>'
         f'<td style="padding:4px 0;">{_field("History", esc("available" if report.history_available else "history unavailable"))}</td>'
         '</tr><tr>'
+        f'<td style="padding:4px 0;">{_field("Indicator history", esc(report.indicator_history_status))}</td>'
+        '</tr><tr>'
         f'<td style="padding:4px 0;">{_field("Business metrics cache age", esc("data missing" if report.business_metrics_age_days is None else f"{report.business_metrics_age_days} days"))}</td>'
         '</tr>'
     )
@@ -414,6 +430,7 @@ def render_html(report: PortfolioReport) -> str:
         f'<tr><td style="padding:4px 0 8px;">{_market_chips(report)}</td></tr>'
         f'{flag_content}'
         f'{card_content}'
+        f'{_indicator_section(report)}'
         f'{_section("Report details", report_meta)}'
         f'{_earnings_section(report)}'
         f'{_plan_section(report)}'

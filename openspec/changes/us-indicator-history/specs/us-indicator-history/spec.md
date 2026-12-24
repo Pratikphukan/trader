@@ -3,7 +3,7 @@
 ### Requirement: Compute price-based indicators from daily prices
 The system SHALL compute, for each tracked symbol, RSI (14), MACD (12, 26, 9) with its signal
 line, volume ratio (latest volume divided by the 20-day average volume), beta against SPY over
-one year, maximum drawdown over 60 days, and 20-day volatility. A value that lacks enough
+one year, maximum drawdown over 60 days, and annualized 20-day volatility as a percentage. A value that lacks enough
 history SHALL be empty, never an estimate.
 
 #### Scenario: Enough history
@@ -19,6 +19,10 @@ history SHALL be empty, never an estimate.
 - **WHEN** a symbol has no price changes in the RSI window
 - **THEN** RSI is empty instead of dividing by zero
 
+### Scenario: Gains without losses
+- **WHEN** the RSI window has gains and no losses
+- **THEN** RSI is 100; when it has losses and no gains, RSI is 0
+
 ### Requirement: Store one row per date and symbol
 The system SHALL keep an `indicator_history` table with one row per (date, symbol). A repeat
 write for the same date and symbol SHALL replace the earlier row.
@@ -31,6 +35,11 @@ write for the same date and symbol SHALL replace the earlier row.
 - **WHEN** the job runs twice with the same latest price date
 - **THEN** the table still has one row per symbol for that date
 - **AND** the row holds the values from the later run
+
+#### Scenario: Later same-day snapshot is missing
+- **WHEN** a later run upserts a row for the same date with a missing forward P/E or target price
+- **THEN** the whole row is replaced
+- **AND** the missing snapshot field is stored as empty instead of keeping the earlier value
 
 #### Scenario: Stale prices
 - **WHEN** the latest price date is before the report date
@@ -55,20 +64,35 @@ empty for those days.
 - **WHEN** a symbol is added to `Targets` later
 - **THEN** its backfill runs on the next run without touching other symbols' rows
 
-### Requirement: The report never depends on the database
-The system SHALL build and send the report even when the database is not configured,
-unreachable, or rejects a write.
+### Requirement: History sync runs separately before the email job
+A dedicated history-sync job SHALL insert and update indicator rows before the email job starts.
+The email job SHALL only read indicator history and SHALL run even when history sync is skipped
+or fails.
 
-#### Scenario: Secret missing
+#### Scenario: History sync succeeds
+- **WHEN** the history-sync job completes successfully
+- **THEN** its inserted and updated rows are available to the following email job
+- **AND** the email job does not write indicator history
+
+#### Scenario: History sync fails
+- **WHEN** the history-sync job cannot connect or write
+- **THEN** the email job still runs
+- **AND** the report says history could not be saved without exposing the connection string or password
+
+#### Scenario: History secret missing
 - **WHEN** `SUPABASE_DB_URL` is not set
-- **THEN** the report is sent as usual
-- **AND** history writing is skipped without an error
+- **THEN** the history-sync job is skipped without an error
+- **AND** the email job still runs and reports that history could not be saved
 
-#### Scenario: Database down
-- **WHEN** the connection or the write fails
-- **THEN** the report is sent
-- **AND** the report includes one line saying history could not be saved, without the
-  connection string or password
+#### Scenario: Email dry-run
+- **WHEN** `email --dry-run` runs with `SUPABASE_DB_URL` configured
+- **THEN** it may read history for rendering
+- **AND** it does not insert or update database rows
+- **AND** it sends no email and changes no Google Sheet row
+
+### Requirement: The report never depends on the database
+The system SHALL build and send the report even when the database is not configured or
+unreachable.
 
 #### Scenario: Secrets stay out of output
 - **WHEN** any error is logged or shown
