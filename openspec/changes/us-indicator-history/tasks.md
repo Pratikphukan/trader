@@ -23,7 +23,7 @@
 - [x] 4.1 Add `python -m us_invest history sync` as the database writer; keep `email` read-only for indicator history. Verify sync reads/backfills/upserts, and the email flow continues after a failed or skipped sync
 - [x] 4.2 When `SUPABASE_DB_URL` is unset, skip the history job without an error; verify the email job still runs
 - [x] 4.3 Add the one-line "history could not be saved" note to the report; verify it shows no connection details
-- [x] 4.4 Add separate history-sync and email jobs to `.github/workflows/us-daily-report.yml`; make email run even if sync fails, pass the sync result, add the secret and concurrency group, and verify the workflow YAML
+- [x] 4.4 Add separate history-sync and email jobs to `.github/workflows/us-daily-report.yml`; schedule workflow at 02:45 IST, wait until 03:00 IST before scheduled email, keep email running if sync fails, pass the sync result, and verify workflow YAML
 
 ## 5. Report
 

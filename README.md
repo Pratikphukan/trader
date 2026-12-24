@@ -242,7 +242,9 @@ secrets, run **Actions → US daily portfolio report → Run workflow** and conf
 the email and history tabs are correct. Then delete the old
 `US_INVEST_PORTFOLIO_YAML` and `US_INVEST_HOLDINGS_JSON` secrets.
 
-The job runs weekdays at 21:30 UTC (03:00 IST the following morning). The
+The workflow starts weekdays at 21:15 UTC (02:45 IST the following morning). It syncs
+indicator history first, then waits until 03:00 IST before sending the report. If GitHub starts
+the workflow late, email follows the sync as soon as the jobs allow. The
 local `record` and `deposit` commands still update `data/us_invest/holdings.json`
 only. When the sheet is configured, it is the source used for the report, so
 reflect those trades in the `Holdings` tab and update `holdings_updated_on`.

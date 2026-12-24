@@ -14,7 +14,8 @@ Use two separate GitHub Actions jobs. The `indicator-history` job runs
 `python -m us_invest history sync`: it reads prior history, computes current and backfill rows, and
 upserts them before the `email-report` job starts. The email job reads the resulting history,
 builds and sends the report, and never writes indicator history. Give it an `always()`-style
-condition so a failed or skipped history job does not suppress the email. Pass the history job's
+condition so a failed or skipped history job does not suppress the email. Start the workflow at
+02:45 IST, then wait in the email job until 03:00 IST on scheduled runs. Pass the history job's
 result to the email job so it can say history could not be saved when sync failed. A missing
 database URL is reported as not configured. If the history read itself fails, the trend line says
 "history building".

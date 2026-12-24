@@ -77,8 +77,14 @@ or fails.
 
 #### Scenario: History sync fails
 - **WHEN** the history-sync job cannot connect or write
-- **THEN** the email job still runs
+- **THEN** the email job still runs after the scheduled wait
 - **AND** the report says history could not be saved without exposing the connection string or password
+
+#### Scenario: Scheduled timing
+- **WHEN** the workflow starts on its scheduled run at 02:45 IST
+- **THEN** history sync runs first
+- **AND** the email job waits until 03:00 IST if sync finishes earlier
+- **AND** if GitHub starts the workflow late, email follows sync without another delay
 
 #### Scenario: History secret missing
 - **WHEN** `SUPABASE_DB_URL` is not set

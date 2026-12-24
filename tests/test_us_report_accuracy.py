@@ -1059,3 +1059,7 @@ def test_daily_workflow_uses_sheet_credentials_without_printing_secrets():
     assert "python -m us_invest history sync" in workflow
     assert "INDICATOR_HISTORY_SYNC_RESULT" in workflow
     assert "SUPABASE_DB_URL" in workflow
+    assert 'cron: "15 21 * * 1-5"' in workflow
+    assert "Wait until 03:00 IST" in workflow
+    assert "github.event_name == 'schedule'" in workflow
+    assert 'sleep "$delay"' in workflow

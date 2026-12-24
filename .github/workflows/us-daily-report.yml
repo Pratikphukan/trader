@@ -2,7 +2,7 @@ name: US daily portfolio report
 
 on:
   schedule:
-    - cron: "30 21 * * 1-5"
+    - cron: "15 21 * * 1-5"
   workflow_dispatch:
 
 permissions:
@@ -75,6 +75,17 @@ jobs:
 
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
+
+      - name: Wait until 03:00 IST
+        if: github.event_name == 'schedule'
+        run: |
+          local_date=$(TZ=Asia/Kolkata date +%F)
+          target=$(TZ=Asia/Kolkata date -d "${local_date} 03:00:00" +%s)
+          now=$(date +%s)
+          delay=$((target - now))
+          if [ "$delay" -gt 0 ]; then
+            sleep "$delay"
+          fi
 
       - name: Email report
         env:
