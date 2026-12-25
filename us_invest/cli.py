@@ -122,7 +122,9 @@ def _history_sync(args: argparse.Namespace) -> int:
             forward_pe = business_metric.forward_pe if business_metric else None
             target_price = business_metric.analyst_target_price if business_metric else None
             if symbol in new_symbols:
-                backfill = backfill_rows(metric.price_history, spy_frame, symbol=symbol, days=60)
+                backfill = backfill_rows(
+                    metric.price_history, spy_frame, symbol=symbol, days=store.HISTORY_ROWS
+                )
                 if backfill:
                     backfill[-1] = replace(
                         backfill[-1], fwd_pe=forward_pe, target_price=target_price
@@ -140,9 +142,14 @@ def _history_sync(args: argparse.Namespace) -> int:
                 if current is not None:
                     rows.append(current.as_record())
         written = store.upsert_rows(connection, rows)
+        # Only after a successful write: keep the latest 60 rows per symbol, drop the rest.
+        removed = store.prune_old_rows(connection, keep=store.HISTORY_ROWS)
     finally:
         connection.close()
-    print(f"Indicator history sync complete: {written} rows upserted.")
+    print(
+        f"Indicator history sync complete: {written} rows upserted, "
+        f"{removed} old rows removed."
+    )
     return 0
 
 

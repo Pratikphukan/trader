@@ -47,6 +47,18 @@ write for the same date and symbol SHALL replace the earlier row.
 - **THEN** the row uses the price date, not the report date
 - **AND** no new fake row is added for a day without trading
 
+### Requirement: Keep only the latest 60 rows per symbol
+After each successful write, the system SHALL delete rows older than the latest 60 rows of each
+symbol. It SHALL NOT delete anything when the write failed.
+
+#### Scenario: Window is full
+- **WHEN** a symbol has more than 60 rows after a successful write
+- **THEN** the oldest rows are deleted and 60 remain
+
+#### Scenario: Write failed
+- **WHEN** the write fails
+- **THEN** no rows are deleted
+
 ### Requirement: Backfill 60 days of price-based columns
 On the first run for a symbol, the system SHALL fill the last 60 trading days of price-based
 columns from the price history. Snapshot columns (forward P/E, analyst target price) SHALL stay

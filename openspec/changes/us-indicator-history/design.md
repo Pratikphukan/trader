@@ -125,7 +125,8 @@ alter table indicator_history enable row level security;
 ## Assumptions (change the proposal if any is wrong)
 
 - Only `indicator_history` goes to Postgres. The other tabs stay in Google Sheets.
-- Keep all rows. The report shows the last 60 days only.
+- Rolling window: keep only the latest 60 rows (trading days) per symbol. After each successful write, delete older rows. Old data is not stored.
+- Pruning runs only after a successful upsert, so a failed write never deletes anything. Symbols removed from Targets keep their last 60 rows.
 - The row date is the latest price date, not the date the job ran.
 - RSI, SMA and volume come from unadjusted daily closes.
 - Free Supabase limits are enough: about 8 symbols per day is a few thousand rows a year.

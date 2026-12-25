@@ -60,7 +60,7 @@ Use them together, never one alone.
 - Columns: `date, symbol, close, sma50, sma200, rsi14, macd, macd_signal, volume_ratio,
   beta, drawdown_60d, volatility_20d, fwd_pe, target_price`.
 - 8 stocks x 60 days is about 480 rows.
-- Keep all rows, show only the last 60 days in the report.
+- Keep only the latest 60 rows per stock. Older rows are deleted after each successful sync.
 - Price-based columns are backfilled for the last 60 days on the first run.
 
 ### Storage options (decision pending)
@@ -94,6 +94,6 @@ so the choice can change later without touching the report.
 ## Open decisions
 
 - Storage: Sheet, SQLite branch, or hosted Postgres.
-- Keep 60 days only, or everything. Proposed: keep everything.
+- Decided: keep 60 rows per stock only (rolling window).
 - Which indicator flags are worth an email line, and the thresholds.
 - Whether RSI and beta ship first as the smallest useful step. Proposed: yes.

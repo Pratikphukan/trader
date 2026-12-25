@@ -106,6 +106,48 @@ def test_upsert_replaces_row_and_preserves_missing_business_snapshots():
     assert conn.commits == 1
 
 
+def test_prune_keeps_only_the_latest_rows_per_symbol_and_reports_the_count():
+    class CountingCursor(FakeCursor):
+        rowcount = 7
+
+    class CountingConnection(FakeConnection):
+        def cursor(self):
+            return CountingCursor(self)
+
+    conn = CountingConnection()
+
+    removed = store.prune_old_rows(conn, keep=60)
+
+    assert removed == 7
+    sql, params = conn.executed[0]
+    assert sql.lower().lstrip().startswith("delete from indicator_history")
+    assert "partition by symbol order by date desc" in sql
+    assert "ranked.row_number > %s" in sql
+    assert params == (60,)
+    assert conn.commits == 1
+
+
+def test_prune_rejects_a_keep_value_that_would_delete_everything():
+    with pytest.raises(store.StoreError):
+        store.prune_old_rows(FakeConnection(), keep=0)
+
+
+def test_prune_errors_are_wrapped_without_connection_details():
+    class BrokenCursor(FakeCursor):
+        def execute(self, _sql, _params=()):
+            raise RuntimeError("postgres://user:password@db.example/private")
+
+    class BrokenConnection(FakeConnection):
+        def cursor(self):
+            return BrokenCursor(self)
+
+    with pytest.raises(store.StoreError) as exc:
+        store.prune_old_rows(BrokenConnection())
+
+    assert str(exc.value) == "could not prune indicator history"
+    assert exc.value.__cause__ is None
+
+
 def test_read_recent_limits_each_symbol_and_maps_rows_to_dicts():
     values = (
         date(2026, 12, 23), "MSFT", 500.0, 490.0, 450.0, 55.0, 1.2, 0.8,

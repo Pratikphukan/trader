@@ -10,6 +10,8 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 TABLE = "indicator_history"
+# Rolling window: the table keeps only the latest rows per symbol (about 60 trading days).
+HISTORY_ROWS = 60
 FIELDS = (
     "date",
     "symbol",
@@ -159,3 +161,30 @@ def upsert_rows(conn: Any, rows: Iterable[Mapping[str, Any]]) -> int:
         return len(values)
     except Exception as exc:
         raise StoreError("could not write indicator history") from exc
+
+
+def prune_old_rows(conn: Any, keep: int = HISTORY_ROWS) -> int:
+    """Delete everything older than the latest `keep` rows of each symbol.
+
+    Returns how many rows were removed. Call it only after a successful write, so a failed
+    run never shrinks the history.
+    """
+    if keep < 1:
+        raise StoreError("keep must be at least 1")
+    sql = f"""delete from {TABLE} as history
+              using (
+                select symbol, date,
+                       row_number() over (partition by symbol order by date desc) as row_number
+                from {TABLE}
+              ) ranked
+              where history.symbol = ranked.symbol
+                and history.date = ranked.date
+                and ranked.row_number > %s"""
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(sql, (keep,))
+            removed = max(int(getattr(cursor, "rowcount", 0) or 0), 0)
+        conn.commit()
+        return removed
+    except Exception:
+        raise StoreError("could not prune indicator history") from None

@@ -55,18 +55,71 @@ def test_history_sync_backfills_then_snapshots_latest_date(tmp_path, monkeypatch
     monkeypatch.setattr(cli.store, "connect", lambda url: connection)
     monkeypatch.setattr(cli.store, "ensure_table", lambda conn: None)
     monkeypatch.setattr(cli.store, "symbols_without_rows", lambda conn, symbols: {"MSFT"})
-    monkeypatch.setattr(cli.store, "upsert_rows", lambda conn, rows: (upserted.extend(rows) or len(rows)))
+    calls = []
+    monkeypatch.setattr(
+        cli.store, "upsert_rows",
+        lambda conn, rows: (calls.append("upsert"), upserted.extend(rows), len(rows))[-1],
+    )
+    monkeypatch.setattr(
+        cli.store, "prune_old_rows",
+        lambda conn, keep: (calls.append(("prune", keep)), 3)[-1],
+    )
 
     result = main(["--dir", str(tmp_path), "history", "sync"])
 
     assert result == 0
+    assert calls == ["upsert", ("prune", 60)]
     assert len(upserted) == 60
     assert upserted[0]["date"] == frame.index[-60].date()
     assert upserted[0]["fwd_pe"] is None and upserted[0]["target_price"] is None
     assert upserted[-1]["date"] == frame.index[-1].date()
     assert upserted[-1]["fwd_pe"] == 30
     assert upserted[-1]["target_price"] == 550
-    assert "60 rows upserted" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "60 rows upserted" in output
+    assert "3 old rows removed" in output
+
+
+def test_history_sync_never_prunes_when_the_write_fails(tmp_path, monkeypatch, capsys):
+    import us_invest.cli as cli
+
+    _write_portfolio(tmp_path)
+    frame = _frame()
+    metrics = {
+        symbol: PriceMetrics(
+            symbol, price=float(frame["Close"].iloc[-1]), as_of=frame.index[-1].date(),
+            price_history=frame,
+        )
+        for symbol in ("MSFT", "SPY")
+    }
+
+    class Connection:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    connection = Connection()
+    pruned = []
+
+    def failing_upsert(conn, rows):
+        raise cli.store.StoreError("could not write indicator history")
+
+    monkeypatch.setenv("SUPABASE_DB_URL", "postgresql://user:secret@host/db")
+    monkeypatch.setattr(cli, "fetch_price_metrics", lambda symbols: metrics)
+    monkeypatch.setattr(cli, "fetch_business_metrics", lambda symbols, path: ({}, None))
+    monkeypatch.setattr(cli.store, "connect", lambda url: connection)
+    monkeypatch.setattr(cli.store, "ensure_table", lambda conn: None)
+    monkeypatch.setattr(cli.store, "symbols_without_rows", lambda conn, symbols: set())
+    monkeypatch.setattr(cli.store, "upsert_rows", failing_upsert)
+    monkeypatch.setattr(cli.store, "prune_old_rows", lambda conn, keep: pruned.append(keep) or 0)
+
+    result = main(["--dir", str(tmp_path), "history", "sync"])
+
+    assert result == 2
+    assert capsys.readouterr().err.strip() == "error: could not write indicator history"
+    assert pruned == []
+    assert connection.closed is True
 
 
 def test_history_sync_skips_without_database_url(tmp_path, monkeypatch, capsys):

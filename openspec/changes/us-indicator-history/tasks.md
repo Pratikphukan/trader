@@ -31,6 +31,11 @@
 - [x] 5.2 Add the three clear-event flags (cross below the 200-day average, RSI above 70 or below 30, volume ratio above 2); verify one test per flag and one test where no flag fires
 - [x] 5.3 Verify the new flags work with `diff_flags` (new, continuing, cleared)
 
+## 5b. Keep only 60 days per stock
+
+- [x] 5b.1 Add `prune_old_rows(conn, keep=60)` in `store.py`; verify the delete SQL ranks rows per symbol by date, passes `keep`, commits, rejects `keep < 1`, and raises a safe `StoreError`
+- [x] 5b.2 Call it in `history sync` only after a successful upsert; verify it runs after the write and never when the write fails
+
 ## 6. Check on real data
 
 - [ ] 6.1 Run `python -m us_invest history sync` with `SUPABASE_DB_URL` set locally; verify rows appear in Supabase and a second run replaces price-based values per symbol/date while preserving stored P/E/target values when the new snapshot values are missing. Confirm `email --dry-run` does not write to the database
