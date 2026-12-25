@@ -7,6 +7,7 @@ from datetime import date, datetime
 from collections import Counter
 
 from us_invest.history import Flag, FlagChanges, diff_flags, look_through_weights, pe_status
+from us_invest.indicators import IndicatorRow
 from us_invest.metrics import BusinessMetrics, EarningsSurprise, PriceMetrics
 from us_invest.plan import CASH, Plan, Quote, Settings, make_plan
 
@@ -37,6 +38,14 @@ class ReportRow:
     analyst_target_price: float | None = None
     analyst_target_upside_pct: float | None = None
     earnings_surprises: tuple[EarningsSurprise, ...] | None = None
+    rsi14: float | None = None
+    rsi14_10d_ago: float | None = None
+    macd: float | None = None
+    macd_signal: float | None = None
+    volume_ratio: float | None = None
+    beta: float | None = None
+    drawdown_60d: float | None = None
+    volatility_20d: float | None = None
 
 
 @dataclass(frozen=True)
@@ -62,6 +71,7 @@ class PortfolioReport:
     vix_change_pct: float | None = None
     ten_year_yield: float | None = None
     ten_year_yield_change: float | None = None
+    indicator_history_status: str = "not configured"
 
 
 def _pct_from_high(price: float | None, high: float | None) -> float | None:
@@ -91,6 +101,19 @@ def _parse_trade_date(trades: list[dict]) -> date | None:
     return max(dates) if dates else None
 
 
+def _history_date(value) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if value is None:
+        return None
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
 def build_report(
     targets: dict[str, float],
     holdings: dict,
@@ -109,6 +132,9 @@ def build_report(
     inr_metrics: PriceMetrics | None = None,
     vix_metrics: PriceMetrics | None = None,
     ten_year_metrics: PriceMetrics | None = None,
+    indicator_values: dict[str, IndicatorRow] | None = None,
+    indicator_history: list[dict] | None = None,
+    indicator_history_status: str = "not configured",
 ) -> PortfolioReport:
     """Build rows and flags without writing holdings or changing plan decisions."""
     report_date = today or date.today()
@@ -136,9 +162,27 @@ def build_report(
     rows: list[ReportRow] = []
     flags: list[Flag] = []
     history_rows = history or []
+    indicators = {symbol.upper(): value for symbol, value in (indicator_values or {}).items()}
+    indicator_rows_by_symbol: dict[str, list[dict]] = {}
+    for saved in indicator_history or []:
+        symbol = str(saved.get("symbol", "")).upper()
+        if symbol:
+            indicator_rows_by_symbol.setdefault(symbol, []).append(saved)
+    for saved_rows in indicator_rows_by_symbol.values():
+        saved_rows.sort(key=lambda saved: _history_date(saved.get("date")) or date.min, reverse=True)
     for symbol in symbols:
         price_metrics = prices.get(symbol, PriceMetrics(symbol=symbol))
         business_metrics = business.get(symbol, BusinessMetrics(symbol=symbol))
+        indicator = indicators.get(symbol)
+        current_date = indicator.date if indicator else price_metrics.as_of
+        older_indicator_rows = [
+            saved
+            for saved in indicator_rows_by_symbol.get(symbol, [])
+            if _history_date(saved.get("date")) is not None
+            and current_date is not None
+            and _history_date(saved.get("date")) < current_date
+        ]
+        rsi_10d_ago = older_indicator_rows[9].get("rsi14") if len(older_indicator_rows) >= 10 else None
         shares = positions.get(symbol, 0.0)
         current_value = (
             shares * price_metrics.price
@@ -194,6 +238,14 @@ def build_report(
                 analyst_target_price=target_price,
                 analyst_target_upside_pct=target_upside,
                 earnings_surprises=business_metrics.earnings_surprises,
+                rsi14=indicator.rsi14 if indicator else None,
+                rsi14_10d_ago=rsi_10d_ago,
+                macd=indicator.macd if indicator else None,
+                macd_signal=indicator.macd_signal if indicator else None,
+                volume_ratio=indicator.volume_ratio if indicator else None,
+                beta=indicator.beta if indicator else None,
+                drawdown_60d=indicator.drawdown_60d if indicator else None,
+                volatility_20d=indicator.volatility_20d if indicator else None,
             )
         )
         if price_metrics.price is None:
@@ -210,6 +262,37 @@ def build_report(
             and price_metrics.price < price_metrics.moving_average_200
         ):
             flags.append(Flag(f"below_200dma:{symbol}", f"{symbol} is below its 200-day average."))
+        if indicator is not None and indicator.rsi14 is not None:
+            if indicator.rsi14 > 70:
+                flags.append(Flag(
+                    f"rsi_overbought:{symbol}",
+                    f"{symbol} RSI(14) is {indicator.rsi14:.1f}, above 70.",
+                ))
+            elif indicator.rsi14 < 30:
+                flags.append(Flag(
+                    f"rsi_oversold:{symbol}",
+                    f"{symbol} RSI(14) is {indicator.rsi14:.1f}, below 30.",
+                ))
+        if indicator is not None and indicator.volume_ratio is not None and indicator.volume_ratio > 2:
+            flags.append(Flag(
+                f"volume_spike:{symbol}",
+                f"{symbol} volume is {indicator.volume_ratio:.1f}x its 20-day average, above 2x.",
+            ))
+        previous_indicator = next(iter(older_indicator_rows), None)
+        if (
+            indicator is not None
+            and indicator.close is not None
+            and indicator.sma200 is not None
+            and previous_indicator is not None
+            and previous_indicator.get("close") is not None
+            and previous_indicator.get("sma200") is not None
+            and previous_indicator["close"] > previous_indicator["sma200"]
+            and indicator.close < indicator.sma200
+        ):
+            flags.append(Flag(
+                f"cross_below_200dma:{symbol}",
+                f"{symbol} crossed below its 200-day average.",
+            ))
         if (
             price_metrics.week_change_pct is not None
             and price_metrics.week_change_pct > settings.max_week_gain_pct
@@ -358,6 +441,7 @@ def build_report(
         vix_change_pct=vix_metrics.day_change_pct if vix_metrics else None,
         ten_year_yield=ten_year_metrics.price if ten_year_metrics else None,
         ten_year_yield_change=ten_year_metrics.day_change if ten_year_metrics else None,
+        indicator_history_status=indicator_history_status,
     )
 
 
@@ -405,7 +489,15 @@ def _flag_priority(flag: Flag) -> tuple[int, str]:
         return 0, key
     if key in {"portfolio_unavailable", "stale_holdings", "holdings_date_missing", "stale_prices"}:
         return 1, key
-    if key.startswith(("weekly_jump:", "earnings_soon:", "pe_high:")):
+    if key.startswith((
+        "weekly_jump:",
+        "earnings_soon:",
+        "pe_high:",
+        "cross_below_200dma:",
+        "rsi_overbought:",
+        "rsi_oversold:",
+        "volume_spike:",
+    )):
         return 2, key
     if key.startswith("below_52w_high:"):
         return 3, key
@@ -591,6 +683,31 @@ def _portfolio_cells(row: ReportRow) -> list[str]:
     return [row.symbol, f"{cells[11]} / {cells[12]}", cells[13], fundamentals, cells[14], cells[15]]
 
 
+def _indicator_summary(row: ReportRow) -> str:
+    if row.rsi14 is None:
+        rsi_text = "RSI n/a"
+    elif row.rsi14_10d_ago is None:
+        rsi_text = f"RSI {row.rsi14:.0f} (building)"
+    else:
+        rsi_text = f"RSI {row.rsi14:.0f} ({row.rsi14_10d_ago:.0f} 10d)"
+    if row.moving_average_200 is None or row.price is None:
+        average_text = "200d n/a"
+    else:
+        average_text = "above 200d" if row.price >= row.moving_average_200 else "below 200d"
+    macd_text = (
+        "MACD n/a"
+        if row.macd is None or row.macd_signal is None
+        else f"MACD {row.macd:+.2f}/{row.macd_signal:+.2f}"
+    )
+    volume_text = "volume n/a" if row.volume_ratio is None else f"volume {row.volume_ratio:.1f}x"
+    beta_text = "beta n/a" if row.beta is None else f"beta {row.beta:.1f}"
+    drawdown_text = "DD60 n/a" if row.drawdown_60d is None else f"DD60 {row.drawdown_60d:.0f}%"
+    volatility_text = "vol20 n/a" if row.volatility_20d is None else f"vol20 {row.volatility_20d:.0f}% ann."
+    return " · ".join((
+        rsi_text, average_text, macd_text, volume_text, beta_text, drawdown_text, volatility_text
+    ))
+
+
 def render_text(report: PortfolioReport) -> str:
     lines = [
         f"US portfolio daily report — {report.report_date.isoformat()}",
@@ -625,6 +742,11 @@ def render_text(report: PortfolioReport) -> str:
     lines.append("Symbol | Current / target weight | At least incl. ETFs | Fundamentals | P/E history | Next Earnings")
     for row in report.rows:
         lines.append(" | ".join(_portfolio_cells(row)))
+    lines.append("")
+    lines.append("Indicator trends:")
+    lines.append(f"Indicator history status: {report.indicator_history_status}")
+    for row in report.rows:
+        lines.append(f"- {row.symbol}: {_indicator_summary(row)}")
     lines.append("")
     lines.append("Recent earnings EPS surprise summary:")
     for row in report.rows:

@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 from us_invest.history import Flag, FlagChanges, diff_flags, look_through_weights, pe_status
+from us_invest.indicators import IndicatorRow
 from us_invest.metrics import (
     BusinessMetrics,
     EarningsSurprise,
@@ -666,6 +667,82 @@ def test_earnings_surprise_summary_has_no_average_when_all_quarters_need_source_
     assert "check source: 2026-10-28 (+100.0%), 2026-07-22 (-60.0%)" in summary
 
 
+def test_indicator_summary_and_event_flags_use_saved_history():
+    today = date(2026, 12, 24)
+    current = IndicatorRow(
+        date=today,
+        symbol="MSFT",
+        close=90.0,
+        sma50=95.0,
+        sma200=100.0,
+        rsi14=75.0,
+        macd=2.2,
+        macd_signal=1.8,
+        volume_ratio=2.5,
+        beta=1.1,
+        drawdown_60d=-12.0,
+        volatility_20d=25.0,
+    )
+    previous_rows = []
+    for days_ago in range(1, 13):
+        previous_rows.append({
+            "date": today - timedelta(days=days_ago),
+            "symbol": "MSFT",
+            "close": 100.0 if days_ago == 1 else 98.0,
+            "sma200": 95.0,
+            "rsi14": 61.0 if days_ago == 10 else 58.0,
+        })
+    report = build_report(
+        {"MSFT": 100.0},
+        {"cash_usd": 0.0, "positions": {"MSFT": 1.0}, "trades": [{"date": today.isoformat()}]},
+        0.0,
+        Settings(),
+        {"MSFT": PriceMetrics("MSFT", price=90.0, moving_average_200=100.0, as_of=today)},
+        {},
+        None,
+        today=today,
+        indicator_values={"MSFT": current},
+        indicator_history=previous_rows,
+        indicator_history_status="available",
+    )
+
+    row = report.rows[0]
+    assert row.rsi14_10d_ago == 61.0
+    compact_line = "RSI 75 (61 10d) · below 200d · MACD +2.20/+1.80"
+    assert compact_line in render_text(report)
+    assert compact_line in render_html(report)
+    assert "volume 2.5x · beta 1.1 · DD60 -12% · vol20 25% ann." in render_html(report)
+    assert {
+        "rsi_overbought:MSFT",
+        "volume_spike:MSFT",
+        "cross_below_200dma:MSFT",
+    }.issubset({flag.key for flag in report.flags})
+
+
+def test_indicator_history_building_and_short_history_are_explicit():
+    today = date(2026, 12, 24)
+    report = build_report(
+        {"ANT": 100.0},
+        {"cash_usd": 0.0, "positions": {}, "trades": [{"date": today.isoformat()}]},
+        0.0,
+        Settings(),
+        {"ANT": PriceMetrics("ANT", price=20.0, as_of=today)},
+        {},
+        None,
+        today=today,
+        indicator_values={"ANT": IndicatorRow(
+            date=today, symbol="ANT", close=20.0, sma50=None, sma200=None,
+            rsi14=None, macd=None, macd_signal=None, volume_ratio=None, beta=None,
+            drawdown_60d=None, volatility_20d=None,
+        )},
+        indicator_history_status="available",
+    )
+
+    rendered = render_text(report)
+    assert "RSI n/a" in rendered
+    assert "200d n/a" in rendered
+
+
 class FakeWorksheet:
     def __init__(self, title, values=None):
         self.title = title
@@ -976,3 +1053,13 @@ def test_daily_workflow_uses_sheet_credentials_without_printing_secrets():
     assert "US_INVEST_HOLDINGS_JSON" not in workflow
     assert "echo ${{ secrets" not in workflow
     assert "Email report" in workflow
+    assert "indicator-history:" in workflow
+    assert "needs: indicator-history" in workflow
+    assert "if: always()" in workflow
+    assert "python -m us_invest history sync" in workflow
+    assert "INDICATOR_HISTORY_SYNC_RESULT" in workflow
+    assert "SUPABASE_DB_URL" in workflow
+    assert 'cron: "15 21 * * 1-5"' in workflow
+    assert "Wait until 03:00 IST" in workflow
+    assert "github.event_name == 'schedule'" in workflow
+    assert 'sleep "$delay"' in workflow

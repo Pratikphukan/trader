@@ -13,15 +13,17 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 from us_invest import storage
 from us_invest.plan import CASH, Plan, make_plan, portfolio_rows
 from us_invest.prices import fetch_quotes
 from us_invest.metrics import PriceMetrics, fetch_business_metrics, fetch_price_metrics
+from us_invest.indicators import backfill_rows, indicators_for_history
 from us_invest.mailer import MailerError, send_report
 from us_invest.report import build_report, render_html, render_text
-from us_invest import sheet
+from us_invest import sheet, store
 
 EXAMPLES = Path(__file__).parent / "examples"
 
@@ -33,6 +35,122 @@ def _paths(args: argparse.Namespace) -> tuple[Path, Path]:
 
 def _symbols(targets: dict[str, float], data: dict) -> list[str]:
     return sorted((set(targets) | set(data["positions"])) - {CASH})
+
+
+def _business_cache_path(args: argparse.Namespace) -> Path:
+    return Path(
+        getattr(args, "cache_path", None)
+        or os.getenv("US_INVEST_CACHE_PATH", str(Path(args.dir) / "cache" / "business_metrics.json"))
+    )
+
+
+def _indicator_values(all_metrics: dict, symbols: list[str], business: dict) -> dict:
+    spy = all_metrics.get("SPY")
+    spy_frame = spy.price_history if spy else None
+    results = {}
+    for symbol in symbols:
+        metric = all_metrics.get(symbol)
+        if metric is None or metric.price_history is None or metric.as_of is None:
+            continue
+        business_metric = business.get(symbol)
+        results[symbol] = indicators_for_history(
+            metric.price_history,
+            spy_frame,
+            metric.as_of,
+            symbol=symbol,
+            fwd_pe=business_metric.forward_pe if business_metric else None,
+            target_price=business_metric.analyst_target_price if business_metric else None,
+        )
+    return {symbol: value for symbol, value in results.items() if value is not None}
+
+
+def _read_indicator_history(symbols: list[str]) -> tuple[list[dict], str]:
+    url = os.getenv("SUPABASE_DB_URL", "").strip()
+    sync_result = os.getenv("INDICATOR_HISTORY_SYNC_RESULT", "").strip().lower()
+    if not url:
+        return [], "not configured"
+    connection = None
+    try:
+        connection = store.connect(url)
+        rows = store.read_recent(connection, symbols, days=12)
+        if sync_result in {"failure", "skipped", "cancelled"}:
+            return rows, "history could not be saved"
+        return rows, "available"
+    except store.StoreError:
+        return [], "history could not be saved"
+    finally:
+        if connection is not None:
+            try:
+                connection.close()
+            except Exception:
+                pass
+
+
+def _history_sync(args: argparse.Namespace) -> int:
+    url = os.getenv("SUPABASE_DB_URL", "").strip()
+    if not url:
+        print("Indicator history sync skipped: SUPABASE_DB_URL is not set.", file=sys.stderr)
+        return 0
+
+    sheet_id = os.getenv("GOOGLE_SHEET_ID", "").strip()
+    if sheet_id:
+        client = sheet.build_google_client()
+        targets, _monthly_budget, _settings, holdings = sheet.read_inputs(client, sheet_id)
+    else:
+        config, holdings_path = _paths(args)
+        targets, _monthly_budget, _settings = storage.load_config(config)
+        holdings = storage.load_holdings(holdings_path)
+
+    symbols = _symbols(targets, holdings)
+    if not symbols:
+        print("Indicator history sync skipped: no tracked symbols.", file=sys.stderr)
+        return 0
+    fetched = fetch_price_metrics(sorted(set(symbols) | {"SPY"}))
+    business, _fetched_at = fetch_business_metrics(symbols, _business_cache_path(args))
+    spy_metric = fetched.get("SPY")
+    spy_frame = spy_metric.price_history if spy_metric else None
+    connection = store.connect(url)
+    try:
+        store.ensure_table(connection)
+        new_symbols = store.symbols_without_rows(connection, symbols)
+        rows = []
+        for symbol in symbols:
+            metric = fetched.get(symbol)
+            if metric is None or metric.price_history is None or metric.as_of is None:
+                continue
+            business_metric = business.get(symbol)
+            forward_pe = business_metric.forward_pe if business_metric else None
+            target_price = business_metric.analyst_target_price if business_metric else None
+            if symbol in new_symbols:
+                backfill = backfill_rows(
+                    metric.price_history, spy_frame, symbol=symbol, days=store.HISTORY_ROWS
+                )
+                if backfill:
+                    backfill[-1] = replace(
+                        backfill[-1], fwd_pe=forward_pe, target_price=target_price
+                    )
+                rows.extend(item.as_record() for item in backfill)
+            else:
+                current = indicators_for_history(
+                    metric.price_history,
+                    spy_frame,
+                    metric.as_of,
+                    symbol=symbol,
+                    fwd_pe=forward_pe,
+                    target_price=target_price,
+                )
+                if current is not None:
+                    rows.append(current.as_record())
+        written = store.upsert_rows(connection, rows)
+        # Only after a successful write: keep the latest 60 rows per symbol, drop the rest.
+        removed = store.prune_old_rows(connection, keep=store.HISTORY_ROWS)
+    finally:
+        connection.close()
+    print(
+        f"Indicator history sync complete: {written} rows upserted, "
+        f"{removed} old rows removed."
+    )
+    return 0
 
 
 def _print_rows(plan: Plan) -> None:
@@ -125,7 +243,7 @@ def _daily_report(args: argparse.Namespace) -> int:
         holdings = storage.load_holdings(holdings_path)
         print("Source: local files.", file=sys.stderr)
     symbols = _symbols(targets, holdings)
-    all_metrics = fetch_price_metrics([*symbols, "^VIX", "^TNX", "INR=X"])
+    all_metrics = fetch_price_metrics(sorted(set(symbols) | {"SPY", "^VIX", "^TNX", "INR=X"}))
     prices = {symbol: all_metrics.get(symbol) for symbol in symbols}
     if not any(metric is not None and metric.price is not None for metric in prices.values()):
         raise RuntimeError("No portfolio price data was available; Yahoo Finance may be unavailable.")
@@ -134,11 +252,9 @@ def _daily_report(args: argparse.Namespace) -> int:
     ten_year_metric = all_metrics.get("^TNX")
     inr_metric = all_metrics.get("INR=X")
 
-    cache_path = Path(
-        args.cache_path
-        or os.getenv("US_INVEST_CACHE_PATH", str(Path(args.dir) / "cache" / "business_metrics.json"))
-    )
-    business, fetched_at = fetch_business_metrics(symbols, cache_path)
+    business, fetched_at = fetch_business_metrics(symbols, _business_cache_path(args))
+    indicator_values = _indicator_values(all_metrics, symbols, business)
+    indicator_history, indicator_history_status = _read_indicator_history(symbols)
     report = build_report(
         targets,
         holdings,
@@ -155,6 +271,9 @@ def _daily_report(args: argparse.Namespace) -> int:
         inr_metrics=inr_metric,
         vix_metrics=vix_metric,
         ten_year_metrics=ten_year_metric,
+        indicator_values=indicator_values,
+        indicator_history=indicator_history,
+        indicator_history_status=indicator_history_status,
     )
     if args.command == "check" or args.dry_run:
         print(render_text(report))
@@ -245,6 +364,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Write an HTML preview file; requires --dry-run",
     )
     email.set_defaults(handler=_daily_report)
+
+    history = sub.add_parser("history", help="Manage indicator history")
+    history_sub = history.add_subparsers(dest="history_command", required=True)
+    history_sync = history_sub.add_parser(
+        "sync", help="Insert or replace indicator history rows in Supabase"
+    )
+    history_sync.add_argument("--cache-path", help="Business-metric cache file")
+    history_sync.set_defaults(handler=_history_sync)
 
     sheet_parser = sub.add_parser("sheet", help="Manage the Google Sheets portfolio")
     sheet_sub = sheet_parser.add_subparsers(dest="sheet_command", required=True)
