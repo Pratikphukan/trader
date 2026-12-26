@@ -2,7 +2,7 @@
 
 ## Approach
 
-Build a Streamlit app that runs locally and can be deployed privately to Streamlit Community Cloud. The repository is Python-only, and the existing history store uses direct Postgres access through `SUPABASE_DB_URL`. The hosted app is private and receives this URL through server-side Streamlit secrets.
+Build a Streamlit app that runs locally and can be deployed privately to Streamlit Community Cloud. The repository is Python-only, and the existing history store uses direct Postgres access through `SUPABASE_DB_URL`.
 
 The page will:
 
@@ -14,6 +14,12 @@ The page will:
 
 The app must not write to the database or display connection details. It reads `SUPABASE_DB_URL` from the local environment when run locally, or from `st.secrets` when hosted. If the secret is missing or a database operation fails, show a short safe message.
 
+## Dependencies
+
+Keep Streamlit out of root `requirements.txt`, because both daily report jobs install that file. Local dashboard setup and test CI use `requirements-dashboard.txt`, which includes root `requirements.txt` plus Streamlit.
+
+Community Cloud only auto-detects standard dependency filenames, not a custom `requirements-dashboard.txt`. Its app entrypoint is `us_invest/dashboard.py`, so Cloud detects `us_invest/requirements.txt`, which includes `../requirements-dashboard.txt`.
+
 ## Data
 
 Use `store.read_recent(conn, [symbol], days=store.HISTORY_ROWS)` for the history table. Add a `store.list_symbols(conn)` helper using `select distinct symbol from indicator_history order by symbol`.
@@ -22,12 +28,15 @@ The table columns are date, symbol, close, SMA 50, SMA 200, RSI 14, MACD, MACD s
 
 ## Security
 
-This is a local read-only app. It reads the session pooler URL from `SUPABASE_DB_URL`, uses the database owner connection as the existing CLI does, and exposes no write actions. Do not put credentials in source or logs.
+This is a read-only app, but `SUPABASE_DB_URL` currently connects as the Supabase `postgres` owner role. That credential has owner-level privileges even though this app only issues reads. The hosted app must stay private and the URL must be stored only in server-side Streamlit secrets. Running locally is safer because the credential remains on the user's machine. A dedicated read-only Postgres role for the dashboard is a future improvement.
 
-## Run
+Do not put credentials in source or logs.
 
-Install project requirements and set `SUPABASE_DB_URL` locally, then run:
+## Run locally
+
+Install `requirements-dashboard.txt`, set `SUPABASE_DB_URL`, and run:
 
 ```sh
+python -m pip install -r requirements-dashboard.txt
 streamlit run us_invest/dashboard.py
 ```

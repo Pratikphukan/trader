@@ -39,3 +39,20 @@ A Community Cloud deployment SHALL be configured as a private app. The database 
 - **WHEN** the dashboard is deployed to Community Cloud
 - **THEN** only authorized app viewers can open it
 - **AND** the database URL is read from `st.secrets`
+
+
+### Requirement: Separate dashboard dependencies from scheduled jobs
+The root `requirements.txt` SHALL not include Streamlit. Dashboard setup and test CI SHALL install `requirements-dashboard.txt`, which includes the root requirements and Streamlit. Community Cloud SHALL find a standard `requirements.txt` beside the dashboard entrypoint that includes `requirements-dashboard.txt`.
+
+#### Scenario: Daily jobs install dependencies
+- **WHEN** the history-sync or email workflow installs root `requirements.txt`
+- **THEN** it does not install Streamlit
+
+#### Scenario: Community Cloud installs dashboard dependencies
+- **WHEN** Community Cloud installs dependencies for `us_invest/dashboard.py`
+- **THEN** it finds `us_invest/requirements.txt`
+- **AND** Streamlit and the project requirements are installed
+
+
+### Requirement: Document hosted database credential risk
+The README SHALL state that the hosted app stores a Supabase owner-role URL, must remain private, and that local use is safer. It SHALL note that a read-only database role is a future improvement.
