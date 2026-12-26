@@ -29,7 +29,7 @@ DISPLAY_NAMES = {
 NUMERIC_COLUMNS = tuple(name for name in DISPLAY_NAMES if name not in {"date", "symbol"})
 
 
-def database_url() -> str:
+def get_database_url() -> str:
     """Read the DB URL from local environment or server-side Streamlit secrets."""
     environment_url = os.getenv("SUPABASE_DB_URL", "").strip()
     try:
@@ -86,7 +86,7 @@ def main() -> None:
     st.title("US stock indicator history")
     st.caption("Read-only view of the latest stored data. Select a symbol, then sort by any column header.")
 
-    database_url = database_url()
+    database_url = get_database_url()
     if not database_url:
         st.info("Set SUPABASE_DB_URL to your Supabase Session pooler URL, then reload this page.")
         return
