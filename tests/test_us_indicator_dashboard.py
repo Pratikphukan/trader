@@ -58,4 +58,4 @@ def test_database_url_prefers_environment_and_falls_back_to_streamlit_secrets(mo
     assert dashboard.get_database_url() == "postgresql://cloud/db"
 
     monkeypatch.setenv("SUPABASE_DB_URL", "postgresql://local/db")
-    assert dashboard.database_url() == "postgresql://local/db"
+    assert dashboard.get_database_url() == "postgresql://local/db"
