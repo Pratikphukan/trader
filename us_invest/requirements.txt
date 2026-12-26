@@ -1,1 +1,1 @@
--r ../requirements-dashboard.txt\n
+-r ../requirements-dashboard.txt
