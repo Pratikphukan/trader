@@ -118,6 +118,20 @@ def read_recent(conn: Any, symbols: Iterable[str], days: int = 12) -> list[dict[
         raise StoreError("could not read indicator history") from exc
 
 
+def list_symbols(conn: Any) -> list[str]:
+    """Return the distinct symbols that have indicator history, alphabetically."""
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                f"select distinct symbol from {TABLE} "
+                "where symbol is not null order by symbol"
+            )
+            symbols = {str(row[0]).strip().upper() for row in cursor.fetchall() if row and row[0]}
+        return sorted(symbols)
+    except Exception:
+        raise StoreError("could not list indicator history symbols") from None
+
+
 def symbols_without_rows(conn: Any, symbols: Iterable[str]) -> set[str]:
     requested = {symbol.upper() for symbol in symbols}
     if not requested:

@@ -251,3 +251,16 @@ reflect those trades in the `Holdings` tab and update `holdings_updated_on`.
 `GOOGLE_SERVICE_ACCOUNT_FILE` is for local runs; do not commit the key file.
 Rotate it by creating a new key, updating the GitHub secret, and revoking the
 old key in Google Cloud.
+
+### Browse indicator history locally
+
+Install the updated requirements, make sure `SUPABASE_DB_URL` is set to the Supabase
+Session pooler URL, then start the read-only dashboard:
+
+```bash
+streamlit run us_invest/dashboard.py
+```
+
+Open the local URL printed by Streamlit (usually `http://localhost:8501`). Choose a symbol
+from the database and click a table column header to sort its saved indicator history.
+The dashboard does not write to Supabase.
