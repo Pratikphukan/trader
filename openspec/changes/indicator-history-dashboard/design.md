@@ -2,7 +2,7 @@
 
 ## Approach
 
-Build a local Streamlit app. This repository is Python-only, and the existing history store uses direct Postgres access through `SUPABASE_DB_URL`. A local app avoids adding a hosted service or public database access.
+Build a Streamlit app that runs locally and can be deployed privately to Streamlit Community Cloud. The repository is Python-only, and the existing history store uses direct Postgres access through `SUPABASE_DB_URL`. The hosted app is private and receives this URL through server-side Streamlit secrets.
 
 The page will:
 
@@ -12,7 +12,7 @@ The page will:
 4. Read at most the latest 60 rows for that symbol and render all stored columns with `st.dataframe`, which supports header-based sorting and search.
 5. Close the database connection after each read.
 
-The app must not write to the database or display connection details. If the secret is missing or a database operation fails, show a short safe message.
+The app must not write to the database or display connection details. It reads `SUPABASE_DB_URL` from the local environment when run locally, or from `st.secrets` when hosted. If the secret is missing or a database operation fails, show a short safe message.
 
 ## Data
 
@@ -26,7 +26,7 @@ This is a local read-only app. It reads the session pooler URL from `SUPABASE_DB
 
 ## Run
 
-Install project requirements, set `SUPABASE_DB_URL`, then run:
+Install project requirements and set `SUPABASE_DB_URL` locally, then run:
 
 ```sh
 streamlit run us_invest/dashboard.py

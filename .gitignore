@@ -35,3 +35,6 @@ data/us_invest/
 .vscode/
 *.swp
 .DS_Store
+
+# Streamlit secrets
+.streamlit/secrets.toml

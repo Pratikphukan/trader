@@ -48,3 +48,14 @@ def test_dashboard_data_helpers_reject_missing_database_url(monkeypatch):
         load_symbols("")
     with pytest.raises(store.StoreError, match="SUPABASE_DB_URL is not set"):
         load_history("", "MSFT")
+
+
+def test_database_url_prefers_environment_and_falls_back_to_streamlit_secrets(monkeypatch):
+    from us_invest import dashboard
+
+    monkeypatch.setattr(dashboard.st, "secrets", {"SUPABASE_DB_URL": "postgresql://cloud/db"})
+    monkeypatch.setenv("SUPABASE_DB_URL", "")
+    assert dashboard.database_url() == "postgresql://cloud/db"
+
+    monkeypatch.setenv("SUPABASE_DB_URL", "postgresql://local/db")
+    assert dashboard.database_url() == "postgresql://local/db"

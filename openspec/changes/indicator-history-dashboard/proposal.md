@@ -6,10 +6,10 @@ Indicator history now lives in Supabase, but the only way to inspect it is throu
 
 ## What Changes
 
-- Add a local Streamlit dashboard that lists symbols present in `indicator_history`.
+- Add a Streamlit dashboard that lists symbols present in `indicator_history`.
 - Let the user select one symbol and inspect its latest stored rows.
 - Display the indicator columns in an interactive table that supports sorting each column.
-- Keep the dashboard read-only and use the existing `SUPABASE_DB_URL` connection.
+- Keep the dashboard read-only and private when hosted and use the existing `SUPABASE_DB_URL` connection.
 
 ## Capabilities
 
@@ -21,4 +21,4 @@ Indicator history now lives in Supabase, but the only way to inspect it is throu
 - Add a symbol-list query to `us_invest/store.py`.
 - Add `us_invest/dashboard.py` and the Streamlit dependency.
 - Add tests for symbol listing and dashboard data behavior.
-- Document local setup and run instructions.
+- Document local setup and Community Cloud deployment.

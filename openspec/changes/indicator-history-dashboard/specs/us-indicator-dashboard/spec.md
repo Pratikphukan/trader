@@ -31,3 +31,11 @@ The dashboard SHALL only read from the database and SHALL not expose database co
 #### Scenario: Database read fails
 - **WHEN** a database read fails
 - **THEN** the dashboard shows a short safe error without a URL, host, or password
+
+### Requirement: Keep the hosted dashboard private
+A Community Cloud deployment SHALL be configured as a private app. The database URL SHALL be stored in Streamlit's server-side secrets and SHALL NOT be committed to the repository or sent to browser code.
+
+#### Scenario: Hosted app configuration
+- **WHEN** the dashboard is deployed to Community Cloud
+- **THEN** only authorized app viewers can open it
+- **AND** the database URL is read from `st.secrets`

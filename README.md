@@ -264,3 +264,15 @@ streamlit run us_invest/dashboard.py
 Open the local URL printed by Streamlit (usually `http://localhost:8501`). Choose a symbol
 from the database and click a table column header to sort its saved indicator history.
 The dashboard does not write to Supabase.
+
+### Deploy to Streamlit Community Cloud
+
+Deploy `us_invest/dashboard.py` from this private GitHub repository and keep the app private.
+In the app's Advanced settings, add the database URL as a server-side secret:
+
+```toml
+SUPABASE_DB_URL = "your Supabase Session pooler URL"
+```
+
+The dashboard reads this from Streamlit secrets in the hosted app and from the environment
+when run locally. Do not commit `.streamlit/secrets.toml`; it is ignored by Git.
