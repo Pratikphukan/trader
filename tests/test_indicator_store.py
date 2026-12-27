@@ -200,3 +200,31 @@ def test_connect_suppresses_original_exception_details(monkeypatch):
     assert "could not connect" in str(exc.value)
     assert exc.value.__cause__ is None
     assert exc.value.__suppress_context__ is True
+
+
+def test_list_symbols_returns_distinct_alphabetical_symbols():
+    conn = FakeConnection([("SPY",), ("MSFT",), ("MSFT",), ("QQQ",)])
+
+    symbols = store.list_symbols(conn)
+
+    assert symbols == ["MSFT", "QQQ", "SPY"]
+    sql, params = conn.executed[0]
+    assert "select distinct symbol" in sql.lower()
+    assert "order by symbol" in sql.lower()
+    assert params == ()
+
+
+def test_list_symbols_errors_are_safe():
+    class BrokenCursor(FakeCursor):
+        def execute(self, _sql, _params=()):
+            raise RuntimeError("postgres://user:password@db.example/private")
+
+    class BrokenConnection(FakeConnection):
+        def cursor(self):
+            return BrokenCursor(self)
+
+    with pytest.raises(store.StoreError) as exc:
+        store.list_symbols(BrokenConnection())
+
+    assert str(exc.value) == "could not list indicator history symbols"
+    assert exc.value.__cause__ is None

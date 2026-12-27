@@ -251,3 +251,36 @@ reflect those trades in the `Holdings` tab and update `holdings_updated_on`.
 `GOOGLE_SERVICE_ACCOUNT_FILE` is for local runs; do not commit the key file.
 Rotate it by creating a new key, updating the GitHub secret, and revoking the
 old key in Google Cloud.
+
+### Browse indicator history locally
+
+Install the dashboard dependencies, make sure `SUPABASE_DB_URL` is set to the Supabase
+Session pooler URL, then start the read-only dashboard:
+
+```bash
+python -m pip install -r requirements-dashboard.txt
+streamlit run us_invest/dashboard.py
+```
+
+Open the local URL printed by Streamlit (usually `http://localhost:8501`). Choose a symbol
+from the database and click a table column header to sort its saved indicator history.
+Running locally is the safer option because the database credential stays on your machine.
+
+### Deploy privately to Streamlit Community Cloud
+
+Deploy `us_invest/dashboard.py` from this private GitHub repository and keep the app private.
+Community Cloud detects a standard `requirements.txt` beside the app entrypoint, so
+`us_invest/requirements.txt` includes the root `requirements-dashboard.txt`. The daily
+workflows continue installing only the smaller root `requirements.txt`.
+
+Add this in the app's server-side Secrets settings:
+
+```toml
+SUPABASE_DB_URL = "your Supabase Session pooler URL"
+```
+
+This URL connects as Supabase's `postgres` owner role. The app code only reads, but the
+credential itself has owner-level database privileges. Keep the hosted app private. A
+dedicated read-only database role for the dashboard would reduce the impact of a leaked
+credential and is a future improvement. Do not commit `.streamlit/secrets.toml`; it is
+ignored by Git.
