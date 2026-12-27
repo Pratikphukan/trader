@@ -121,7 +121,8 @@ def main() -> None:
     frame = _display_frame(rows)
     st.subheader(symbol)
     st.caption(f"{len(frame)} latest stored market dates (maximum {store.HISTORY_ROWS}).")
-    st.dataframe(frame, width="stretch", height=600, hide_index=True)
+    # No width argument: the table fills the page by default in old and new Streamlit versions.
+    st.dataframe(frame, height=600, hide_index=True)
 
 
 if __name__ == "__main__":
