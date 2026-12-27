@@ -2,11 +2,19 @@
 from __future__ import annotations
 
 import os
+import sys
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
+
+# Streamlit Cloud may start with the app directory as the import root. Add the
+# repository root so the dashboard can import the us_invest package reliably.
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+if str(REPOSITORY_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from us_invest import store
 
