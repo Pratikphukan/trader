@@ -1,6 +1,6 @@
 ## 1. Chart data preparation
 
-- [ ] 1.1 Add a function in `us_invest/dashboard.py` that turns the display frame and a list of columns into a long table (`Date`, `Series`, `Value`) with empty values dropped and dates sorted; verify with tests: normal data, a column missing from the frame, all values empty (returns an empty table), and unparseable dates dropped
+- [ ] 1.1 Add a function in `us_invest/dashboard.py` that turns the display frame and a list of columns into a long table (`Date`, `Series`, `Value`) with empty values dropped and dates sorted; verify with tests: normal data, a column missing from the frame, all values empty (returns an empty table), and unparseable dates dropped, and missing observations separating segments without breaking across weekends
 - [ ] 1.2 Verify a test that the first and last date of the result equal the first and last stored date that has a value, and that a series that starts later does not widen the range
 
 ## 2. Chart drawing
