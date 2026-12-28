@@ -12,5 +12,5 @@
 ## 3. Compatibility and check
 
 - [ ] 3.1 Download `streamlit==1.46.0` and check that `st.altair_chart` works with `width="container"` and without Streamlit width arguments; note the result in the PR
-- [ ] 3.2 Run the full tests; verify the table tab and queries are unchanged
+- [x] 3.2 Run the full tests; verify the table tab and queries are unchanged
 - [ ] 3.3 Open the deployed dashboard once and verify: the date axis matches the data on every chart, RSI shows 0 to 100, and forward P/E shows a dot
