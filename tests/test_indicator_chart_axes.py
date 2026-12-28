@@ -43,7 +43,9 @@ def test_single_observation_has_a_point():
     data = _chart_data(pd.DataFrame({"Date": ["2026-12-04"], "PE": [25]}), ["PE"])
     spec = _build_chart(data).to_dict()
     assert spec["mark"]["point"] is True
-    assert spec["encoding"]["x"]["axis"]["values"] == ["2026-12-04T00:00:00"]
+    assert spec["encoding"]["x"]["axis"]["values"] == [{"year": 2026, "month": 12, "date": 4}]
+    assert spec["encoding"]["x"]["scale"]["domain"] == [{"year": 2026, "month": 12, "date": 4}] * 2
+
 
 def test_empty_chart_shows_message(monkeypatch):
     messages = []

@@ -118,11 +118,15 @@ def _build_chart(data: pd.DataFrame, *, rsi: bool = False) -> alt.LayerChart | a
     first = data["Date"].min().isoformat()
     last = data["Date"].max().isoformat()
     axis = alt.Axis(format="%d %b %Y", tickCount=6)
+    domain = [first, last]
     if first == last:
-        axis = alt.Axis(format="%d %b %Y", values=[first])
+        day = pd.Timestamp(first)
+        tick = alt.DateTime(year=day.year, month=day.month, date=day.day)
+        axis = alt.Axis(format="%d %b %Y", values=[tick])
+        domain = [tick, tick]
     y_scale = alt.Scale(domain=[0, 100], nice=False) if rsi else alt.Scale()
     chart = alt.Chart(data).mark_line(point=True).encode(
-        x=alt.X("Date:T", scale=alt.Scale(domain=[first, last], nice=False), axis=axis),
+        x=alt.X("Date:T", scale=alt.Scale(domain=domain, nice=False), axis=axis),
         y=alt.Y("Value:Q", scale=y_scale, title="RSI 14" if rsi else "Value"),
         color=alt.Color("Series:N", title="Indicator"),
         detail=[alt.Detail("Series:N", title=None), alt.Detail("Segment:N", title=None)],
