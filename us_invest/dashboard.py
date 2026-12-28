@@ -97,7 +97,16 @@ def _line_chart(frame: pd.DataFrame, columns: list[str]) -> None:
     if chart.empty:
         st.info("No stored data is available for this chart.")
         return
-    st.line_chart(chart)
+    # A line needs at least two observations. Show isolated values explicitly
+    # until more history has been collected.
+    single_columns = [column for column in chart if chart[column].count() == 1]
+    for column in single_columns:
+        observation = chart[column].dropna()
+        st.metric(column, f"{observation.iloc[0]:,.2f}")
+        st.caption(f"Stored value on {observation.index[0]:%Y-%m-%d}")
+    chart = chart.drop(columns=single_columns).dropna(how="all")
+    if not chart.empty:
+        st.line_chart(chart)
 
 
 def _show_charts(frame: pd.DataFrame) -> None:
