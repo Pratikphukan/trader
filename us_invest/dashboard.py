@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
@@ -88,32 +89,75 @@ def _display_frame(rows: list[dict[str, Any]]) -> pd.DataFrame:
     return frame
 
 
-def _line_chart(frame: pd.DataFrame, columns: list[str]) -> None:
-    """Plot available values in date order without filling missing observations."""
-    chart = frame[["Date", *[column for column in columns if column in frame]]].copy()
-    chart["Date"] = pd.to_datetime(chart["Date"], errors="coerce")
-    chart = chart.dropna(subset=["Date"]).sort_values("Date").set_index("Date")
-    chart = chart.dropna(axis=1, how="all").dropna(how="all")
-    if chart.empty:
+def _chart_data(frame: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
+    """Prepare dated observations, splitting each series at missing stored values."""
+    fields = ["Date", "Series", "Value", "Segment"]
+    if "Date" not in frame:
+        return pd.DataFrame(columns=fields)
+    ordered = frame.copy()
+    ordered["Date"] = pd.to_datetime(ordered["Date"], format="mixed", errors="coerce")
+    ordered = ordered.dropna(subset=["Date"]).sort_values("Date").reset_index(drop=True)
+    parts = []
+    for column in columns:
+        if column not in ordered:
+            continue
+        values = pd.to_numeric(ordered[column], errors="coerce")
+        part = pd.DataFrame({
+            "Date": ordered["Date"],
+            "Series": column,
+            "Value": values,
+            "Segment": values.isna().cumsum(),
+        }).dropna(subset=["Value"])
+        if not part.empty:
+            parts.append(part)
+    return pd.concat(parts, ignore_index=True)[fields] if parts else pd.DataFrame(columns=fields)
+
+
+def _build_chart(data: pd.DataFrame, *, rsi: bool = False) -> alt.LayerChart | alt.Chart:
+    """Build a chart from nonempty prepared observations."""
+    first = data["Date"].min().isoformat()
+    last = data["Date"].max().isoformat()
+    axis = alt.Axis(format="%d %b %Y", tickCount=6)
+    domain = [first, last]
+    if first == last:
+        day = pd.Timestamp(first)
+        tick = alt.DateTime(year=day.year, month=day.month, date=day.day)
+        axis = alt.Axis(format="%d %b %Y", values=[tick])
+        domain = [tick, tick]
+    y_scale = alt.Scale(domain=[0, 100], nice=False) if rsi else alt.Scale()
+    chart = alt.Chart(data).mark_line(point=True).encode(
+        x=alt.X("Date:T", scale=alt.Scale(domain=domain, nice=False), axis=axis),
+        y=alt.Y("Value:Q", scale=y_scale, title="RSI 14" if rsi else "Value"),
+        color=alt.Color("Series:N", title="Indicator"),
+        detail=[alt.Detail("Series:N", title=None), alt.Detail("Segment:N", title=None)],
+        order=alt.Order("Date:T"),
+        tooltip=[
+            alt.Tooltip("Date:T", format="%Y-%m-%d"),
+            alt.Tooltip("Series:N"),
+            alt.Tooltip("Value:Q", format=",.2f"),
+        ],
+    )
+    if rsi:
+        rules = alt.Chart(pd.DataFrame({"Level": [30, 70]})).mark_rule(
+            color="gray", strokeDash=[4, 4]
+        ).encode(y=alt.Y("Level:Q", scale=alt.Scale(domain=[0, 100], nice=False)))
+        chart = chart + rules
+    return chart.properties(width="container", height=260)
+
+
+def _line_chart(frame: pd.DataFrame, columns: list[str], *, rsi: bool = False) -> None:
+    data = _chart_data(frame, columns)
+    if data.empty:
         st.info("No stored data is available for this chart.")
         return
-    # A line needs at least two observations. Show isolated values explicitly
-    # until more history has been collected.
-    single_columns = [column for column in chart if chart[column].count() == 1]
-    for column in single_columns:
-        observation = chart[column].dropna()
-        st.metric(column, f"{observation.iloc[0]:,.2f}")
-        st.caption(f"Stored value on {observation.index[0]:%Y-%m-%d}")
-    chart = chart.drop(columns=single_columns).dropna(how="all")
-    if not chart.empty:
-        st.line_chart(chart)
+    st.altair_chart(_build_chart(data, rsi=rsi))
 
 
 def _show_charts(frame: pd.DataFrame) -> None:
     st.subheader("Price and moving averages")
     _line_chart(frame, ["Close ($)", "SMA 50 ($)", "SMA 200 ($)"])
     st.subheader("RSI 14")
-    _line_chart(frame, ["RSI 14"])
+    _line_chart(frame, ["RSI 14"], rsi=True)
     st.subheader("MACD")
     _line_chart(frame, ["MACD", "MACD signal"])
     st.subheader("Additional indicator")
