@@ -36,6 +36,7 @@ DISPLAY_NAMES = {
     "target_price": "Target price ($)",
 }
 NUMERIC_COLUMNS = tuple(name for name in DISPLAY_NAMES if name not in {"date", "symbol"})
+COMPARE_MEASURES = ("RSI 14", "Volume ratio", "Drawdown 60d (%)", "Volatility 20d (%)")
 
 
 def get_database_url() -> str:
@@ -153,6 +154,51 @@ def _line_chart(frame: pd.DataFrame, columns: list[str], *, rsi: bool = False) -
     st.altair_chart(_build_chart(data, rsi=rsi))
 
 
+def _compare_frame(
+    frames: dict[str, pd.DataFrame], measure: str
+) -> tuple[pd.DataFrame, list[str]]:
+    """Align each stock's observations by date without filling missing values."""
+    parts = []
+    missing = []
+    for symbol, frame in frames.items():
+        if "Date" not in frame or measure not in frame:
+            missing.append(symbol)
+            continue
+        part = frame[["Date", measure]].copy()
+        part["Date"] = pd.to_datetime(part["Date"], format="mixed", errors="coerce")
+        part[measure] = pd.to_numeric(part[measure], errors="coerce")
+        part = part.dropna(subset=["Date"])
+        if part[measure].notna().sum() == 0:
+            missing.append(symbol)
+            continue
+        parts.append(part.rename(columns={measure: symbol}))
+    if not parts:
+        return pd.DataFrame(columns=["Date"]), missing
+    merged = parts[0]
+    for part in parts[1:]:
+        merged = merged.merge(part, on="Date", how="outer", validate="one_to_one")
+    return merged.sort_values("Date").reset_index(drop=True), missing
+
+
+def _show_compare(database_url: str, symbols: list[str]) -> None:
+    selected = st.multiselect("Stocks to compare", symbols, max_selections=3)
+    measure = st.selectbox("Measure to compare", COMPARE_MEASURES)
+    if len(selected) < 2:
+        st.info("Pick at least 2 stocks to compare.")
+        return
+    try:
+        frames = {
+            symbol: _display_frame(load_history(database_url, symbol)) for symbol in selected
+        }
+    except store.StoreError as exc:
+        st.error(str(exc))
+        return
+    frame, missing = _compare_frame(frames, measure)
+    if missing:
+        st.info(f"No stored {measure} data for: {', '.join(missing)}.")
+    _line_chart(frame, [symbol for symbol in selected if symbol not in missing], rsi=measure == "RSI 14")
+
+
 def _show_charts(frame: pd.DataFrame) -> None:
     st.subheader("Price and moving averages")
     _line_chart(frame, ["Close ($)", "SMA 50 ($)", "SMA 200 ($)"])
@@ -202,11 +248,13 @@ def main() -> None:
     frame = _display_frame(rows)
     st.subheader(symbol)
     st.caption(f"{len(frame)} latest stored market dates (maximum {store.HISTORY_ROWS}).")
-    charts, table = st.tabs(["Charts", "Data table"])
+    charts, table, compare = st.tabs(["Charts", "Data table", "Compare"])
     with charts:
         _show_charts(frame)
     with table:
         st.dataframe(frame, height=600, hide_index=True)
+    with compare:
+        _show_compare(database_url, symbols)
 
 
 if __name__ == "__main__":
