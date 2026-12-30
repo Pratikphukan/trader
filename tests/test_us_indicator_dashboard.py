@@ -135,3 +135,31 @@ def test_compare_tab_selection_and_safe_read_failure(monkeypatch):
     app.multiselect[0].set_value(["AAA", "CCC"]).run()
     assert not app.exception
     assert any(item.value == "could not read indicator history" for item in app.error)
+
+
+@pytest.mark.parametrize("read_fails", [True, False])
+def test_compare_remains_available_when_selected_stock_cannot_load(monkeypatch, read_fails):
+    from streamlit.testing.v1 import AppTest
+    from us_invest import dashboard
+
+    monkeypatch.setattr(dashboard, "get_database_url", lambda: "test")
+    monkeypatch.setattr(dashboard, "load_symbols", lambda _: ["AAA", "BBB", "CCC"])
+
+    def history(_, symbol):
+        if symbol == "AAA":
+            if read_fails:
+                raise store.StoreError("could not read indicator history")
+            return []
+        return [{"date": date(2026, 1, 1), "symbol": symbol, "rsi14": 45}]
+
+    monkeypatch.setattr(dashboard, "load_history", history)
+    app = AppTest.from_string("from us_invest.dashboard import main\nmain()").run()
+    assert not app.exception
+    assert [tab.label for tab in app.tabs] == ["Charts", "Data table", "Compare"]
+    if read_fails:
+        assert any(item.value == "could not read indicator history" for item in app.error)
+    else:
+        assert any("No saved rows for AAA" in item.value for item in app.info)
+    app.multiselect[0].set_value(["BBB", "CCC"]).run()
+    assert not app.exception
+    assert app.get("vega_lite_chart")

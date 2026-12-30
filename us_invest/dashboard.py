@@ -236,23 +236,32 @@ def main() -> None:
         return
 
     symbol = st.selectbox("Stock", symbols)
-    try:
-        rows = load_history(database_url, symbol)
-    except store.StoreError as exc:
-        st.error(str(exc))
-        return
-    if not rows:
-        st.info(f"No saved rows for {symbol}.")
-        return
-
-    frame = _display_frame(rows)
-    st.subheader(symbol)
-    st.caption(f"{len(frame)} latest stored market dates (maximum {store.HISTORY_ROWS}).")
     charts, table, compare = st.tabs(["Charts", "Data table", "Compare"])
+    frame = None
+    error = None
     with charts:
-        _show_charts(frame)
+        try:
+            rows = load_history(database_url, symbol)
+        except store.StoreError as exc:
+            error = str(exc)
+        else:
+            if rows:
+                frame = _display_frame(rows)
+        if error:
+            st.error(error)
+        elif frame is None:
+            st.info(f"No saved rows for {symbol}.")
+        else:
+            st.subheader(symbol)
+            st.caption(f"{len(frame)} latest stored market dates (maximum {store.HISTORY_ROWS}).")
+            _show_charts(frame)
     with table:
-        st.dataframe(frame, height=600, hide_index=True)
+        if error:
+            st.error(error)
+        elif frame is None:
+            st.info(f"No saved rows for {symbol}.")
+        else:
+            st.dataframe(frame, height=600, hide_index=True)
     with compare:
         _show_compare(database_url, symbols)
 
