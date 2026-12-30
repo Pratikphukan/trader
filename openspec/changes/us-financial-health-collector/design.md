@@ -1,10 +1,10 @@
 ## Context
 
-The existing US dashboard reads `indicator_history`. Financial statements arrive on a different cadence and need fiscal period and filing provenance. No verified list of 500 Groww eligible US stocks is currently committed.
+The existing US dashboard reads `indicator_history`. Financial statements arrive on a different cadence and need fiscal period and filing provenance. The collector uses a versioned S&P 500 constituent snapshot.
 
 ## Decisions
 
-1. **Freeze the universe.** Use a versioned, ordered ticker list with company name, sector, SEC CIK and Groww eligibility status and verification date. Only verified eligible entries enter the approved collection snapshot. The initial list must be supplied or reviewed before the first run. Deduplicate tickers and CIK share classes deliberately. Store the snapshot identifier with each run so positions cannot silently shift.
+1. **Freeze the universe.** Use a versioned, ordered S&P 500 constituent list with ticker, company name, sector and SEC CIK. Document the source and snapshot date, deduplicate tickers and preserve distinct share classes. Store the snapshot identifier with each run so positions cannot silently shift. The final batch may be shorter than 50, and additional batches cover any constituents beyond 500.
 2. **Select a batch manually.** A GitHub Actions `workflow_dispatch` input selects 1–50, 51–100, and so on through 451–500. Ranges are inclusive and one based. A final short batch is allowed. Reject empty or invalid ranges before contacting the SEC. No schedule or automatic collection is added.
 3. **Read SEC Company Facts.** Map tickers to CIKs using SEC mapping and validate the configured CIK. Fetch one companyfacts response per company where possible. Use reported annual US GAAP facts from 10-K and 10-K/A filings. Select five distinct completed fiscal periods by start and end dates, not filing year alone. Ignore quarterly and year to date durations. Prefer the latest valid filing for a period, including restatements, and retain accession, filing date, units and source tags. Flag unsupported reporting standards or ambiguous tags for review.
 4. **Handle facts conservatively.** Collect revenue, net income, operating cash flow and payments for property, plant and equipment as capital expenditure. Normalize capex to a positive cash outflow before subtracting it. Do not infer zero from a missing fact or sum overlapping tags. Compare only compatible currencies and periods. Missing or ambiguous facts remain unknown.
@@ -15,7 +15,7 @@ The existing US dashboard reads `indicator_history`. Financial statements arrive
 
 ## Risks and open decisions
 
-- The approved universe and Groww verification process are still needed before production collection.
+- The initial S&P 500 snapshot and its source must be recorded before production collection.
 - SEC tags vary by issuer. Unsupported or ambiguous facts must stay unknown until reviewed. Foreign issuers using IFRS and financial companies need separate handling.
 - SEC requests can fail or be throttled. Report per company outcomes and allow a failed batch to be rerun without deleting good data.
 - The initial health rules are screening heuristics. Valuation, risk and sector comparisons remain separate future work.

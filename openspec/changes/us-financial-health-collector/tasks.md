@@ -1,6 +1,6 @@
 ## 1. Universe and collection
 
-- [ ] 1.1 Define and review the versioned ticker universe, CIK mapping and Groww eligibility fields
+- [ ] 1.1 Define the versioned S&P 500 constituent snapshot, source date, sectors and CIK mapping
 - [ ] 1.2 Implement inclusive batch selection and validation for ranges of 50
 - [ ] 1.3 Implement SEC Company Facts retrieval with contact identification, throttling and bounded retries
 - [ ] 1.4 Extract five distinct annual periods with units, filing provenance and restatement handling

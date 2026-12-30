@@ -4,7 +4,7 @@ Researching hundreds of US stocks by hand is difficult. The existing dashboard s
 
 ## What Changes
 
-- Collect five completed fiscal years of reported financials from SEC EDGAR for a selected batch of up to 50 US stocks.
+- Collect five completed fiscal years of reported financials from SEC EDGAR for a selected batch of up to 50 S&P 500 stocks.
 - Run collection only when a person starts the GitHub Actions workflow and chooses a range such as 1–50 or 51–100.
 - Calculate transparent financial health checks from net income, operating cash flow and capital expenditure.
 - Save annual observations in Supabase and show the checks in a read-only Streamlit view.
@@ -25,4 +25,4 @@ None.
 
 - New collector, calculation helpers, database migration, manual workflow and dashboard view.
 - Existing daily report and indicator history jobs remain unchanged.
-- A reviewed ticker universe and SEC contact user agent must be configured before collection. Groww eligibility must be verified separately.
+- A versioned S&P 500 constituent snapshot and SEC contact user agent must be configured before collection.

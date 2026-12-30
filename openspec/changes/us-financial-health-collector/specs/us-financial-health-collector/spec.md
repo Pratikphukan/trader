@@ -2,13 +2,13 @@
 
 ## Purpose
 
-Collect and evaluate reported annual financials for a manually selected batch of approved US stocks.
+Collect and evaluate reported annual financials for a manually selected batch of S&P 500 stocks.
 
 ## ADDED Requirements
 
-### Requirement: Stable approved universe and manual batches
+### Requirement: Stable constituent universe and manual batches
 
-The collector SHALL use a versioned, ordered list of verified eligible tickers and CIKs. It SHALL accept one inclusive batch of up to 50 positions per run. The GitHub Actions workflow SHALL be triggered only by `workflow_dispatch` and SHALL NOT have a schedule.
+The collector SHALL use a versioned, ordered S&P 500 constituent snapshot with tickers and CIKs. It SHALL accept one inclusive batch of up to 50 positions per run. The GitHub Actions workflow SHALL be triggered only by `workflow_dispatch` and SHALL NOT have a schedule.
 
 #### Scenario: Select a batch
 
@@ -59,7 +59,7 @@ The collector SHALL calculate free cash flow as operating cash flow minus positi
 
 #### Scenario: Financial company
 
-- **WHEN** the approved universe identifies a bank, insurer or other financial company
+- **WHEN** the constituent snapshot identifies a bank, insurer or other financial company
 - **THEN** the result is Separate review until sector specific rules are defined
 
 ### Requirement: Safe repeatable storage
