@@ -218,12 +218,20 @@ def _show_charts(frame: pd.DataFrame) -> None:
 def main() -> None:
     st.set_page_config(page_title="US indicator history", layout="wide")
     load_dotenv()
-    st.title("US stock indicator history")
-    st.caption("Read-only view of the latest stored data. Select a symbol, then sort by any column header.")
+    view = st.sidebar.radio("View", ["Indicator history", "Financial health"])
+    st.title("US stock indicator history" if view == "Indicator history" else "US stock dashboard")
+    if view == "Indicator history":
+        st.caption("Read-only view of the latest stored data. Select a symbol, then sort by any column header.")
 
     database_url = get_database_url()
     if not database_url:
         st.info("Set SUPABASE_DB_URL to your Supabase Session pooler URL, then reload this page.")
+        return
+
+    if view == "Financial health":
+        from us_invest.financial_view import show_financial_health
+
+        show_financial_health(database_url)
         return
 
     try:

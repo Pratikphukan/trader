@@ -15,7 +15,7 @@ The existing US dashboard reads `indicator_history`. Financial statements arrive
 
 ## Risks and open decisions
 
-- The initial S&P 500 snapshot and its source must be recorded before production collection.
+- The initial snapshot is frozen in `us_invest/data` with attribution. Refreshing it requires a new version and updated batch choices.
 - SEC tags vary by issuer. Unsupported or ambiguous facts must stay unknown until reviewed. Foreign issuers using IFRS and financial companies need separate handling.
 - SEC requests can fail or be throttled. Report per company outcomes and allow a failed batch to be rerun without deleting good data.
 - The initial health rules are screening heuristics. Valuation, risk and sector comparisons remain separate future work.
