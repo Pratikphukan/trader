@@ -38,6 +38,12 @@ The collector SHALL retrieve up to five distinct completed annual fiscal periods
 - **THEN** the value remains unknown
 - **AND** the collector reports the reason without treating it as zero
 
+#### Scenario: No annual filing facts
+
+- **WHEN** a successful SEC response has no 10-K or 10-K/A facts
+- **THEN** the collector logs the issuer as Unknown and continues without failing the run
+- **AND** it preserves any existing records
+
 ### Requirement: Financial health calculation
 
 The collector SHALL calculate free cash flow as operating cash flow minus positive capital expenditure. A company SHALL pass only when net income is positive in five of five years, operating cash flow is positive in at least four of five years, free cash flow is positive in at least four of five years and latest free cash flow is positive.
@@ -76,6 +82,12 @@ The collector SHALL store annual observations separately from daily indicator hi
 - **WHEN** a request fails after bounded retries
 - **THEN** the run reports the affected company
 - **AND** previously valid records remain intact
+
+#### Scenario: Database failure
+
+- **WHEN** a database write fails
+- **THEN** the collector logs the affected issuer and the run fails
+- **AND** successful writes for other issuers remain intact
 
 ### Requirement: Responsible access
 

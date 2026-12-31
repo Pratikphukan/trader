@@ -18,6 +18,9 @@ in GitHub Actions, choose **Run workflow**, and
 select a batch such as 1-50. The workflow has no schedule. Failed companies
 are reported in the job log and successful writes are retained. Rerun the
 same batch to retry. The last batch may contain fewer than 50 securities.
+Issuers with no annual 10-K/10-K/A facts are logged as Unknown and do not
+fail the workflow. SEC request and database errors still fail the run. Existing
+stored records are preserved when no annual facts are available.
 
 ## Local use
 
