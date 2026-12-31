@@ -29,12 +29,23 @@ def upsert_annual(conn: Any, company: Company, years: Sequence[AnnualFinancials]
 
     columns = ", ".join(FIELDS)
     placeholders = ", ".join(["%s"] * len(FIELDS))
-    updates = ", ".join(f"{field} = excluded.{field}" for field in FIELDS)
-    complete = " and ".join(f"excluded.{field} is not null" for field in FIELDS)
+    health_fields = ("net_income", "operating_cash_flow", "capex")
+    updates = ", ".join(f"{field} = excluded.{field}" for field in health_fields)
+    # Revenue is optional for health and must not erase a newer stored value.
+    revenue_newer = (
+        "excluded.revenue is not null and "
+        f"coalesce(excluded.provenance->'revenue'->>'filed', '') >= "
+        f"coalesce({TABLE}.provenance->'revenue'->>'filed', '')"
+    )
+    # A newer, explicitly invalid capex fact must replace a superseded value.
+    complete = (
+        "excluded.net_income is not null and excluded.operating_cash_flow is not null "
+        "and (excluded.capex is not null or excluded.provenance->'capex'->>'issue' = 'negative capex')"
+    )
     newer = " and ".join(
         f"coalesce(excluded.provenance->'{field}'->>'filed', '') >= "
         f"coalesce({TABLE}.provenance->'{field}'->>'filed', '')"
-        for field in FIELDS
+        for field in health_fields
     )
     sql = f"""
         insert into {TABLE}
@@ -44,7 +55,12 @@ def upsert_annual(conn: Any, company: Company, years: Sequence[AnnualFinancials]
         on conflict (cik, fiscal_end) do update set
           fiscal_start = excluded.fiscal_start, symbol = excluded.symbol,
           company_name = excluded.company_name, sector = excluded.sector,
-          currency = excluded.currency, {updates}, provenance = excluded.provenance,
+          currency = excluded.currency, {updates},
+          revenue = case when {revenue_newer} then excluded.revenue else {TABLE}.revenue end,
+          provenance = jsonb_strip_nulls(excluded.provenance || jsonb_build_object(
+            'revenue', case when {revenue_newer} then excluded.provenance->'revenue'
+                            else {TABLE}.provenance->'revenue' end
+          )),
           universe_version = excluded.universe_version, collected_at = now()
         where {complete} and {newer}
     """

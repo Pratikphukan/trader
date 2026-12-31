@@ -39,17 +39,23 @@ def main(argv=None) -> int:
             raise FinancialError("SUPABASE_DB_URL is not set.")
         conn = store.connect(url)
         failed = 0
-        cache = {}
+        canonical = {}
+        for company in universe:
+            canonical.setdefault(company.cik, company)
+        processed = {}
         try:
             financial_store.ensure_table(conn)
             for company in companies:
+                if company.cik in processed:
+                    print(f"{company.symbol}: skipped shared CIK already processed as {processed[company.cik]}")
+                    continue
                 try:
-                    if company.cik not in cache:
-                        cache[company.cik] = parse_company_facts(client.company_facts(company.cik))
-                    years = cache[company.cik]
+                    years = parse_company_facts(client.company_facts(company.cik))
                     if not years:
                         raise FinancialError("No supported annual USD facts found.")
-                    written = financial_store.upsert_annual(conn, company, years)
+                    # Use a stable name and symbol even when a share class is in another batch.
+                    written = financial_store.upsert_annual(conn, canonical[company.cik], years)
+                    processed[company.cik] = company.symbol
                     print(f"{company.symbol}: {len(years)} periods, {written} written, {len(years) - written} unchanged")
                 except FinancialError as exc:
                     failed += 1

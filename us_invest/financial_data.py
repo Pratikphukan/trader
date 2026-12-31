@@ -136,19 +136,18 @@ def parse_company_facts(payload: Mapping[str, Any]) -> list[AnnualFinancials]:
                     continue
                 if value is None or not isinstance(accession, str) or not re.fullmatch(r"\d{10}-\d{2}-\d{6}", accession):
                     continue
-                if field == "capex" and value < 0:
-                    continue
                 candidates.setdefault(end, {}).setdefault(field, []).append(
                     (start, filed, accession, priority, value, tag, fact["form"])
                 )
+    # Exclude conflicting periods before selecting the latest five usable years.
+    valid_ends = [
+        end for end in sorted(candidates, reverse=True)
+        if len({item[0] for items in candidates[end].values() for item in items}) == 1
+    ]
     years = []
-    for end in sorted(candidates, reverse=True)[:5]:
+    for end in valid_ends[:5]:
         by_field = candidates[end]
-        starts = {item[0] for items in by_field.values() for item in items}
-        # Conflicting fiscal durations require review.
-        if len(starts) != 1:
-            continue
-        start = starts.pop()
+        start = next(iter(by_field.values()))[0][0]
         values: dict[str, Decimal | None] = {}
         provenance = {}
         for field in FIELDS:
@@ -167,6 +166,10 @@ def parse_company_facts(payload: Mapping[str, Any]) -> list[AnnualFinancials]:
                 "tag": tag, "accession": accession, "filed": filed.isoformat(),
                 "form": form, "start": start.isoformat(),
             }
+            # An invalid restatement supersedes an older positive value.
+            if field == "capex" and value < 0:
+                values[field] = None
+                provenance[field]["issue"] = "negative capex"
         years.append(AnnualFinancials(start, end, **values, provenance=provenance))
     return years
 
@@ -190,8 +193,9 @@ def assess_health(rows: Sequence[Mapping[str, Any]], sector: str) -> Health:
     latest = fcfs[0] if fcfs else None
     if len(ordered) != 5 or any(row.get("net_income") is None or fcf is None for row, fcf in zip(ordered, fcfs)):
         return Health("Unknown", profits, ocfs, positives, latest, ("Five complete fiscal years are required.",))
-    years = [row["fiscal_end"].year for row in ordered]
-    if len(set(years)) != 5 or any(a - b != 1 for a, b in zip(years, years[1:])):
+    ends = [row["fiscal_end"] for row in ordered]
+    # Retailers often use 52/53-week years that cross calendar boundaries.
+    if any(not 350 <= (a - b).days <= 380 for a, b in zip(ends, ends[1:])):
         return Health("Unknown", profits, ocfs, positives, latest, ("Fiscal years are not consecutive.",))
     reasons = []
     if profits < 5:

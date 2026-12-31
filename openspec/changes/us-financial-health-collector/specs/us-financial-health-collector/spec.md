@@ -86,3 +86,23 @@ The collector SHALL identify its requests with a configured SEC contact User-Age
 - **WHEN** the SEC contact or database connection is not configured
 - **THEN** the job exits with a clear message before collection
 - **AND** no secret value appears in logs
+
+
+### Requirement: Fiscal dates and shared issuers
+
+Consecutive annual period ends SHALL be 350 to 380 days apart, including 52/53-week fiscal years. The collector SHALL discard conflicting-start periods before choosing the latest five. It SHALL process each CIK at most once per batch and use a stable canonical ticker for shared CIKs.
+
+#### Scenario: Shared share classes
+
+- **WHEN** two selected tickers share a CIK
+- **THEN** the collector writes the issuer once and reports the duplicate as skipped
+
+#### Scenario: Invalid capex restatement
+
+- **WHEN** the latest filed capex is negative
+- **THEN** the value is unknown and the older positive fact is not substituted
+
+#### Scenario: Optional revenue
+
+- **WHEN** revenue is missing but the health fields are complete
+- **THEN** a later filing can update the health fields

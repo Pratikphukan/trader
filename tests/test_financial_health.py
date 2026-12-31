@@ -193,3 +193,83 @@ def test_missing_table_is_empty_and_other_database_errors_are_safe():
     with pytest.raises(FinancialError, match="Could not read annual financials") as exc:
         financial_store.read_company(Connection(RuntimeError("private connection detail")), "0000000001")
     assert "private connection detail" not in str(exc.value)
+
+
+def test_week_based_fiscal_years_and_gaps():
+    ends = [date(2020, 12, 26), date(2022, 1, 1), date(2022, 12, 31),
+            date(2023, 12, 30), date(2024, 12, 28)]
+    rows = [{**health_rows()[0], "fiscal_end": end} for end in ends]
+    assert assess_health(rows, "Industrials").status == "Pass"
+    rows[0]["fiscal_end"] = date(2019, 12, 26)
+    assert assess_health(rows, "Industrials").status == "Unknown"
+
+
+def test_conflicting_period_is_removed_before_limiting_years():
+    payload = facts()
+    income = payload["facts"]["us-gaap"]["NetIncomeLoss"]["units"]["USD"]
+    income.append({**income[-1], "start": "2025-01-02"})
+    years = parse_company_facts(payload)
+    assert len(years) == 5
+    assert years[0].fiscal_end == date(2024, 12, 31)
+    assert years[-1].fiscal_end == date(2020, 12, 31)
+
+
+def test_invalid_capex_restatement_supersedes_older_value():
+    payload = facts()
+    capex = payload["facts"]["us-gaap"]["PaymentsToAcquirePropertyPlantAndEquipment"]["units"]["USD"]
+    capex.append({**capex[-1], "val": -5, "form": "10-K/A",
+                  "filed": "2026-04-01", "accn": "0000000001-26-000002"})
+    year = parse_company_facts(payload)[0]
+    assert year.capex is None
+    assert year.provenance["capex"]["issue"] == "negative capex"
+    assert year.provenance["capex"]["accession"] == "0000000001-26-000002"
+
+
+def test_upsert_does_not_require_revenue_for_updates():
+    class Cursor:
+        rowcount = 1
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+        def execute(self, sql, params):
+            self.sql = sql
+
+    class Connection:
+        def __init__(self):
+            self.cur = Cursor()
+        def cursor(self):
+            return self.cur
+        def commit(self):
+            pass
+
+    conn = Connection()
+    payload = facts()
+    del payload["facts"]["us-gaap"]["RevenueFromContractWithCustomerExcludingAssessedTax"]
+    financial_store.upsert_annual(conn, Company("TEST", "Test", "Industrials", "0000000001"),
+                                  parse_company_facts(payload)[:1])
+    guard = conn.cur.sql.split("where", 1)[1]
+    assert "excluded.revenue is not null" not in guard
+    assert "excluded.net_income is not null" in guard
+    assert "excluded.operating_cash_flow is not null" in guard
+    assert "negative capex" in guard
+
+
+def test_shared_cik_is_processed_once(monkeypatch, capsys):
+    from us_invest import financial_health
+    companies = [Company("GOOG", "Alphabet A", "Communication Services", "0001652044"),
+                 Company("GOOGL", "Alphabet C", "Communication Services", "0001652044")]
+    calls = []
+    conn = SimpleNamespace(close=lambda: None)
+    monkeypatch.setattr(financial_health, "load_universe", lambda: companies)
+    monkeypatch.setattr(financial_health, "load_dotenv", lambda: None)
+    monkeypatch.setattr(financial_health, "SecClient", lambda _: SimpleNamespace(company_facts=lambda cik: facts()))
+    monkeypatch.setattr(financial_health.store, "connect", lambda _: conn)
+    monkeypatch.setattr(financial_health.financial_store, "ensure_table", lambda _: None)
+    monkeypatch.setattr(financial_health.financial_store, "upsert_annual",
+                        lambda connection, company, years: calls.append(company.symbol) or len(years))
+    monkeypatch.setenv("SUPABASE_DB_URL", "test")
+    monkeypatch.setenv("SEC_USER_AGENT", "test")
+    assert main(["--batch", "1-50"]) == 0
+    assert calls == ["GOOG"]
+    assert "skipped shared CIK" in capsys.readouterr().out
