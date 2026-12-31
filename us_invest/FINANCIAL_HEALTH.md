@@ -1,0 +1,50 @@
+# US financial health
+
+The collector reads a frozen S&P 500 snapshot and retrieves annual SEC
+Company Facts for one manually selected block of up to 50 securities.
+It stores annual observations in `us_company_financials` and never places orders.
+
+## Configure
+
+Add `SEC_USER_AGENT` and `SUPABASE_DB_URL` to the repository's GitHub Actions
+secrets. The user agent must identify your application and a contact email,
+for example `TraderFinancialCollector contact@example.com`. The email is sent
+to the SEC in the HTTP User-Agent header. The database role needs permission
+to create and write the financials table. The table has row level security
+enabled. Use a separate read-only role for the Streamlit app where possible.
+
+After merging the workflow to the default branch, open **US financial health**
+in GitHub Actions, choose **Run workflow**, and
+select a batch such as 1-50. The workflow has no schedule. Failed companies
+are reported in the job log and successful writes are retained. Rerun the
+same batch to retry. The last batch may contain fewer than 50 securities.
+
+## Local use
+
+From the repository root, with the same environment variables set:
+
+```bash
+python -m us_invest.financial_health --list-batches
+python -m us_invest.financial_health --batch 1-50 --preview
+python -m us_invest.financial_health --batch 1-50
+```
+
+Preview needs no credentials and makes no network requests. The collector
+creates the table if needed. The SQL is in `us_invest/sql/us_company_financials.sql`.
+Open the Streamlit dashboard and select **Financial health** in the sidebar
+to view stored results. It reads data only.
+
+## Rules and limits
+
+The latest five consecutive annual US GAAP periods are assessed. Pass needs
+positive net income in 5/5 years, positive operating cash flow in at least
+4/5, positive free cash flow in at least 4/5, and positive latest free cash
+flow. Free cash flow is operating cash flow less payments for property,
+plant and equipment. Missing values remain unknown. Financials receive
+Separate review. This is a screening rule and does not assess valuation.
+
+The collector supports USD 10-K and 10-K/A facts with standard tags. Foreign
+issuers, unusual tags, short histories and fiscal year changes may require
+manual review. A failed fetch leaves prior records in place. The view shows
+the latest stored fiscal year and filing sources, so check the date before
+using a result. The snapshot source and license are in `data/README.md`.

@@ -284,3 +284,8 @@ credential itself has owner-level database privileges. Keep the hosted app priva
 dedicated read-only database role for the dashboard would reduce the impact of a leaked
 credential and is a future improvement. Do not commit `.streamlit/secrets.toml`; it is
 ignored by Git.
+
+## US financial health
+
+See [US financial health](us_invest/FINANCIAL_HEALTH.md) for manual S&P 500
+batches, required secrets, and the Streamlit view. The collector has no schedule.
