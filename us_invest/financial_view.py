@@ -27,7 +27,8 @@ def show_financial_health(database_url: str) -> None:
         st.error(str(exc))
         return
     if not rows:
-        st.info("No financials are stored for this company. Run its batch manually in GitHub Actions.")
+        st.info("Financial health: Unknown. No annual financials are stored for this company. "
+                "Run its batch manually in GitHub Actions to check for available filings.")
         return
 
     health = assess_health(rows, company.sector)

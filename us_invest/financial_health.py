@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 from us_invest import financial_store, store
 from us_invest.financial_data import (
     BATCH_SIZE, UNIVERSE_VERSION, FinancialError, SecClient, assess_health,
-    load_universe, parse_company_facts, select_batch,
+    has_annual_filing_facts, load_universe, parse_company_facts, select_batch,
 )
 
 
@@ -39,6 +39,7 @@ def main(argv=None) -> int:
             raise FinancialError("SUPABASE_DB_URL is not set.")
         conn = store.connect(url)
         failed = 0
+        unknown = 0
         canonical = {}
         for company in universe:
             canonical.setdefault(company.cik, company)
@@ -50,8 +51,14 @@ def main(argv=None) -> int:
                     print(f"{company.symbol}: skipped shared CIK already processed as {processed[company.cik]}")
                     continue
                 try:
-                    years = parse_company_facts(client.company_facts(company.cik))
+                    payload = client.company_facts(company.cik)
+                    years = parse_company_facts(payload)
                     if not years:
+                        if not has_annual_filing_facts(payload):
+                            unknown += 1
+                            processed[company.cik] = company.symbol
+                            print(f"{company.symbol}: Unknown — no 10-K/10-K/A filing facts available")
+                            continue
                         raise FinancialError("No supported annual USD facts found.")
                     # Use a stable name and symbol even when a share class is in another batch.
                     written = financial_store.upsert_annual(conn, canonical[company.cik], years)
@@ -62,6 +69,8 @@ def main(argv=None) -> int:
                     print(f"{company.symbol}: {exc}", file=sys.stderr)
         finally:
             conn.close()
+        if unknown:
+            print(f"{unknown} issuers have no annual filing facts (Unknown); existing records were preserved.")
         if failed:
             print(f"{failed} companies failed; successful writes were preserved.", file=sys.stderr)
             return 1

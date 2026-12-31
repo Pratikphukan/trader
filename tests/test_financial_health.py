@@ -273,3 +273,76 @@ def test_shared_cik_is_processed_once(monkeypatch, capsys):
     assert main(["--batch", "1-50"]) == 0
     assert calls == ["GOOG"]
     assert "skipped shared CIK" in capsys.readouterr().out
+
+
+def test_missing_annual_filing_facts_is_unknown(monkeypatch, capsys):
+    from us_invest import financial_health
+    companies = [Company("NEW", "New", "Industrials", "0000000001"),
+                 Company("OLD", "Old", "Industrials", "0000000002")]
+    writes = []
+    closed = []
+    monkeypatch.setattr(financial_health, "load_universe", lambda: companies)
+    monkeypatch.setattr(financial_health, "load_dotenv", lambda: None)
+    monkeypatch.setattr(financial_health, "SecClient", lambda _: SimpleNamespace(
+        company_facts=lambda cik: {"facts": {}} if cik.endswith("1") else facts()))
+    monkeypatch.setattr(financial_health.store, "connect", lambda _: SimpleNamespace(close=lambda: closed.append(True)))
+    monkeypatch.setattr(financial_health.financial_store, "ensure_table", lambda _: None)
+    monkeypatch.setattr(financial_health.financial_store, "upsert_annual",
+                        lambda conn, company, years: writes.append(company.symbol) or len(years))
+    monkeypatch.setenv("SUPABASE_DB_URL", "test")
+    monkeypatch.setenv("SEC_USER_AGENT", "test")
+    assert main(["--batch", "1-50"]) == 0
+    output = capsys.readouterr()
+    assert "NEW: Unknown" in output.out
+    assert "1 issuers have no annual filing facts" in output.out
+    assert not output.err
+    assert writes == ["OLD"]
+    assert closed == [True]
+
+
+@pytest.mark.parametrize("failure", ["SEC request failed.", "Could not save annual financials."])
+def test_collection_errors_still_fail_and_are_logged(monkeypatch, capsys, failure):
+    from us_invest import financial_health
+    companies = [Company("BAD", "Bad", "Industrials", "0000000001"),
+                 Company("GOOD", "Good", "Industrials", "0000000002")]
+    writes = []
+
+    def fetch(cik):
+        if cik.endswith("1") and failure.startswith("SEC"):
+            raise FinancialError(failure)
+        return facts()
+
+    def save(conn, company, years):
+        if company.symbol == "BAD":
+            raise FinancialError(failure)
+        writes.append(company.symbol)
+        return len(years)
+
+    monkeypatch.setattr(financial_health, "load_universe", lambda: companies)
+    monkeypatch.setattr(financial_health, "load_dotenv", lambda: None)
+    monkeypatch.setattr(financial_health, "SecClient", lambda _: SimpleNamespace(company_facts=fetch))
+    monkeypatch.setattr(financial_health.store, "connect", lambda _: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(financial_health.financial_store, "ensure_table", lambda _: None)
+    monkeypatch.setattr(financial_health.financial_store, "upsert_annual", save)
+    monkeypatch.setenv("SUPABASE_DB_URL", "test")
+    monkeypatch.setenv("SEC_USER_AGENT", "test")
+    assert main(["--batch", "1-50"]) == 1
+    output = capsys.readouterr()
+    assert f"BAD: {failure}" in output.err
+    assert "1 companies failed" in output.err
+    assert writes == ["GOOD"]
+
+
+def test_annual_facts_in_unsupported_taxonomy_are_not_missing(monkeypatch, capsys):
+    from us_invest import financial_health
+    payload = {"facts": {"ifrs-full": {"Revenue": {"units": {"EUR": [{"form": "10-K"}]}}}}}
+    monkeypatch.setattr(financial_health, "load_universe",
+                        lambda: [Company("TEST", "Test", "Industrials", "0000000001")])
+    monkeypatch.setattr(financial_health, "load_dotenv", lambda: None)
+    monkeypatch.setattr(financial_health, "SecClient", lambda _: SimpleNamespace(company_facts=lambda _: payload))
+    monkeypatch.setattr(financial_health.store, "connect", lambda _: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(financial_health.financial_store, "ensure_table", lambda _: None)
+    monkeypatch.setenv("SUPABASE_DB_URL", "test")
+    monkeypatch.setenv("SEC_USER_AGENT", "test")
+    assert main(["--batch", "1-50"]) == 1
+    assert "TEST: No supported annual USD facts found." in capsys.readouterr().err

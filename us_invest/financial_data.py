@@ -106,6 +106,27 @@ def _decimal(value: Any) -> Decimal | None:
         return None
 
 
+def has_annual_filing_facts(payload: Mapping[str, Any]) -> bool:
+    """Check all taxonomies for annual filings, even unsupported tags or currencies."""
+    facts = payload.get("facts", {})
+    if not isinstance(facts, dict):
+        return False
+    for taxonomy in facts.values():
+        if not isinstance(taxonomy, dict):
+            continue
+        for tag in taxonomy.values():
+            units = tag.get("units", {}) if isinstance(tag, dict) else {}
+            if not isinstance(units, dict):
+                continue
+            for entries in units.values():
+                if isinstance(entries, list) and any(
+                    isinstance(entry, dict) and entry.get("form") in {"10-K", "10-K/A"}
+                    for entry in entries
+                ):
+                    return True
+    return False
+
+
 def parse_company_facts(payload: Mapping[str, Any]) -> list[AnnualFinancials]:
     """Select annual USD facts by fiscal dates, retaining the latest filed fact."""
     facts = payload.get("facts")
