@@ -6,11 +6,57 @@ import streamlit as st
 
 from us_invest import financial_store, store
 from us_invest.financial_data import FinancialError, assess_health, free_cash_flow, load_universe
+from us_invest.financial_screen import screen_companies
 
 
 def show_financial_health(database_url: str) -> None:
     st.subheader("US financial health")
     st.caption("Reported annual financials. Health checks are screening rules, not investment recommendations.")
+    view = st.radio("View", ["Passing stocks", "Company details"], horizontal=True,
+                    key="financial_health_view")
+    if view == "Passing stocks":
+        _show_passing_stocks(database_url)
+    else:
+        _show_company_details(database_url)
+
+
+def _show_passing_stocks(database_url: str) -> None:
+    try:
+        companies = load_universe()
+        conn = store.connect(database_url)
+        try:
+            rows = financial_store.read_screen_rows(conn, [company.cik for company in companies])
+        finally:
+            conn.close()
+        passing, counts = screen_companies(companies, rows)
+    except (FinancialError, store.StoreError) as exc:
+        st.error(str(exc))
+        return
+
+    st.metric("Passing stocks", counts.get("Pass", 0))
+    st.caption(
+        f"Snapshot securities: {len(companies)} · Review: {counts.get('Review', 0)} · "
+        f"Unknown: {counts.get('Unknown', 0)} · Separate review: {counts.get('Separate review', 0)}. "
+        "Counts include share classes. Results use the latest stored annual filings."
+    )
+    if not passing:
+        st.info("No stored companies currently pass. Collect the relevant batches in GitHub Actions "
+                "and check the Unknown or Separate review results in Company details.")
+        return
+    frame = pd.DataFrame(passing)
+    sectors = st.multiselect("Sector", sorted(frame["Sector"].unique()), key="financial_screen_sectors")
+    query = st.text_input("Search symbol or company", key="financial_screen_query").strip()
+    if sectors:
+        frame = frame[frame["Sector"].isin(sectors)]
+    if query:
+        mask = (frame["Symbol"].str.contains(query, case=False, regex=False)
+                | frame["Company"].str.contains(query, case=False, regex=False))
+        frame = frame[mask]
+    st.caption(f"{len(frame)} of {len(passing)} passing securities. Select a column header to sort.")
+    st.dataframe(frame, hide_index=True)
+
+
+def _show_company_details(database_url: str) -> None:
     try:
         companies = load_universe()
         by_symbol = {company.symbol: company for company in companies}

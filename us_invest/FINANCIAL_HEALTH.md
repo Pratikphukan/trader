@@ -35,7 +35,10 @@ python -m us_invest.financial_health --batch 1-50
 Preview needs no credentials and makes no network requests. The collector
 creates the table if needed. The SQL is in `us_invest/sql/us_company_financials.sql`.
 Open the Streamlit dashboard and select **Financial health** in the sidebar
-to view stored results. It reads data only.
+to view stored results. **Passing stocks** lists securities that meet the
+existing rules, with sector and text filters and sortable columns. Select
+**Company details** to inspect annual figures and filing sources. The shortlist
+uses stored records only and includes each passing share class.
 
 ## Rules and limits
 
