@@ -18,3 +18,5 @@ create table if not exists us_company_financials (
     check (fiscal_start <= fiscal_end)
 );
 alter table us_company_financials enable row level security;
+alter table us_company_financials
+    add column if not exists sector_metrics jsonb not null default '{}'::jsonb;
