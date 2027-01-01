@@ -4,7 +4,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Sequence
 
-from us_invest.financial_data import AnnualFinancials, Company, FIELDS, UNIVERSE_VERSION, FinancialError
+from us_invest.financial_data import (
+    AnnualFinancials, Company, FIELDS, UNIVERSE_VERSION, FinancialError, financial_profile,
+)
 
 SQL_PATH = Path(__file__).parent / "sql" / "us_company_financials.sql"
 TABLE = "us_company_financials"
@@ -48,7 +50,7 @@ def upsert_annual(conn: Any, company: Company, years: Sequence[AnnualFinancials]
         for field in health_fields
     )
     provenance_base = "excluded.provenance"
-    if company.sector.casefold() == "financials":
+    if company.sector.casefold() == "financials" and financial_profile(company.industry) in {"bank", "insurance"}:
         # Banks and insurers may not report industrial cash flow or capex tags.
         updates = "net_income = excluded.net_income"
         complete = "excluded.net_income is not null"

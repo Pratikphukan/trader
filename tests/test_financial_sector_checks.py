@@ -1,6 +1,8 @@
 from datetime import date
 from decimal import Decimal
 
+import pytest
+
 from us_invest.financial_data import assess_health, parse_company_facts
 from us_invest.financial_data import Company
 from us_invest.financial_store import upsert_annual
@@ -114,9 +116,61 @@ def test_financial_updates_do_not_require_capex_and_merge_metrics():
             "accn": "0000000001-26-000001", "form": "10-K", "val": 1000}]}},
     }}}
     conn = Connection()
-    assert upsert_annual(conn, Company("BANK", "Bank", "Financials", "0000000001"),
+    assert upsert_annual(conn, Company("BANK", "Bank", "Financials", "0000000001", "Regional Banks"),
                          parse_company_facts(payload)) == 1
     assert "excluded.net_income is not null" in conn.cur.statements[0].split("where", 1)[1]
     assert "excluded.capex is not null" not in conn.cur.statements[0]
     assert "jsonb_each" in conn.cur.statements[1]
     assert "filed" in conn.cur.statements[1]
+
+
+@pytest.mark.parametrize("industry", [
+    "Asset Management & Custody Banks", "Insurance Brokers",
+    "Financial Exchanges & Data", "Transaction & Payment Processing Services",
+    "Investment Banking & Brokerage",
+])
+def test_fee_based_financials_use_full_cash_flow_update(industry):
+    class Cursor:
+        rowcount = 1
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def execute(self, sql, params):
+            self.sql = sql
+
+    class Connection:
+        def __init__(self):
+            self.cur = Cursor()
+
+        def cursor(self):
+            return self.cur
+
+        def commit(self):
+            pass
+
+    def fact(value):
+        return {"start": "2025-01-01", "end": "2025-12-31", "filed": "2026-03-01",
+                "accn": "0000000001-26-000002", "form": "10-K/A", "val": value}
+
+    payload = {"facts": {"us-gaap": {
+        tag: {"units": {"USD": [fact(value)]}} for tag, value in {
+            "RevenueFromContractWithCustomerExcludingAssessedTax": 100,
+            "NetIncomeLoss": 20, "NetCashProvidedByUsedInOperatingActivities": 30,
+            "PaymentsToAcquirePropertyPlantAndEquipment": 10,
+        }.items()
+    }}}
+    conn = Connection()
+    assert upsert_annual(conn, Company("TEST", "Test", "Financials", "0000000001", industry),
+                         parse_company_facts(payload)) == 1
+    guard = conn.cur.sql.split("where", 1)[1]
+    assert "excluded.operating_cash_flow is not null" in guard
+    assert "excluded.capex is not null" in guard
+    assert "provenance->'operating_cash_flow'->>'filed'" in guard
+    assert "provenance->'capex'->>'filed'" in guard
+    assert "operating_cash_flow = excluded.operating_cash_flow" in conn.cur.sql
+    assert "capex = excluded.capex" in conn.cur.sql
+    assert "revenue = case when" in conn.cur.sql
