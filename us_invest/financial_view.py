@@ -53,7 +53,7 @@ def _show_passing_stocks(database_url: str) -> None:
                 | frame["Company"].str.contains(query, case=False, regex=False))
         frame = frame[mask]
     st.caption(f"{len(frame)} of {len(passing)} passing securities. Select a column header to sort.")
-    st.dataframe(frame, hide_index=True, use_container_width=True)
+    st.dataframe(frame, hide_index=True)
 
 
 def _show_company_details(database_url: str) -> None:
