@@ -39,12 +39,29 @@ to view stored results. It reads data only.
 
 ## Rules and limits
 
-The latest five consecutive annual US GAAP periods are assessed. Pass needs
+The latest five consecutive annual US GAAP periods are assessed. For nonfinancial companies, Pass needs
 positive net income in 5/5 years, positive operating cash flow in at least
 4/5, positive free cash flow in at least 4/5, and positive latest free cash
 flow. Free cash flow is operating cash flow less payments for property,
-plant and equipment. Missing values remain unknown. Financials receive
-Separate review. This is a screening rule and does not assess valuation.
+plant and equipment. Missing values remain unknown.
+
+Financial companies use the snapshot's sub-industry:
+
+- Banks require positive income and book equity/assets of at least 5% in
+  four of five years, including the latest year. Book equity/assets is a
+  screening proxy and does not measure regulatory capital or loan quality.
+- Insurers require positive income and income/year-end book equity of at
+  least 5% in four of five years, including the latest year, with positive
+  equity in all five. Property and casualty insurers also require claims
+  below earned premiums in four of five years, including the latest year.
+  This ratio excludes expenses and is not a combined ratio.
+- Asset managers, insurance brokers, exchanges and payment processors use
+  the existing cash flow rules. Other financial industries receive Separate
+  review.
+
+These thresholds are screening heuristics. Missing required facts produce
+Unknown. The checks do not assess valuation. After deploying the sector
+checks, rerun the relevant batches to populate the new metrics in Supabase.
 
 The collector supports USD 10-K and 10-K/A facts with standard tags. Foreign
 issuers, unusual tags, short histories and fiscal year changes may require

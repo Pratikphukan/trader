@@ -4,7 +4,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Sequence
 
-from us_invest.financial_data import AnnualFinancials, Company, FIELDS, UNIVERSE_VERSION, FinancialError
+from us_invest.financial_data import (
+    AnnualFinancials, Company, FIELDS, UNIVERSE_VERSION, FinancialError, financial_profile,
+)
 
 SQL_PATH = Path(__file__).parent / "sql" / "us_company_financials.sql"
 TABLE = "us_company_financials"
@@ -47,6 +49,15 @@ def upsert_annual(conn: Any, company: Company, years: Sequence[AnnualFinancials]
         f"coalesce({TABLE}.provenance->'{field}'->>'filed', '')"
         for field in health_fields
     )
+    provenance_base = "excluded.provenance"
+    if company.sector.casefold() == "financials" and financial_profile(company.industry) in {"bank", "insurance"}:
+        # Banks and insurers may not report industrial cash flow or capex tags.
+        updates = "net_income = excluded.net_income"
+        complete = "excluded.net_income is not null"
+        newer = (f"coalesce(excluded.provenance->'net_income'->>'filed', '') >= "
+                 f"coalesce({TABLE}.provenance->'net_income'->>'filed', '')")
+        provenance_base = (f"{TABLE}.provenance || "
+                           "jsonb_build_object('net_income', excluded.provenance->'net_income')")
     sql = f"""
         insert into {TABLE}
           (cik, fiscal_start, fiscal_end, symbol, company_name, sector, currency,
@@ -57,7 +68,7 @@ def upsert_annual(conn: Any, company: Company, years: Sequence[AnnualFinancials]
           company_name = excluded.company_name, sector = excluded.sector,
           currency = excluded.currency, {updates},
           revenue = case when {revenue_newer} then excluded.revenue else {TABLE}.revenue end,
-          provenance = jsonb_strip_nulls(excluded.provenance || jsonb_build_object(
+          provenance = jsonb_strip_nulls({provenance_base} || jsonb_build_object(
             'revenue', case when {revenue_newer} then excluded.provenance->'revenue'
                             else {TABLE}.provenance->'revenue' end
           )),
@@ -74,7 +85,23 @@ def upsert_annual(conn: Any, company: Company, years: Sequence[AnnualFinancials]
                     *(getattr(year, field) for field in FIELDS),
                     Jsonb(year.provenance), UNIVERSE_VERSION,
                 ))
-                written += cursor.rowcount
+                changed = cursor.rowcount > 0
+                if year.sector_metrics and company.sector.casefold() == "financials":
+                    # Merge each metric by filing date independently of cash flow completeness.
+                    newer_metric = """coalesce(e.value->>'filed', '') >=
+                        coalesce(t.sector_metrics->e.key->>'filed', '')
+                        and t.sector_metrics->e.key is distinct from e.value"""
+                    cursor.execute(f"""
+                        update {TABLE} as t set sector_metrics = t.sector_metrics || (
+                            select coalesce(jsonb_object_agg(e.key, e.value), '{{}}'::jsonb)
+                            from jsonb_each(%s::jsonb) as e where {newer_metric}
+                        )
+                        where t.cik = %s and t.fiscal_end = %s and exists (
+                            select 1 from jsonb_each(%s::jsonb) as e where {newer_metric}
+                        )
+                    """, (Jsonb(year.sector_metrics), company.cik, year.fiscal_end, Jsonb(year.sector_metrics)))
+                    changed = changed or cursor.rowcount > 0
+                written += int(changed)
         conn.commit()
         return written
     except Exception:
@@ -90,8 +117,9 @@ def read_company(conn: Any, cik: str) -> list[dict]:
         with conn.cursor() as cursor:
             cursor.execute(
                 f"""select fiscal_start, fiscal_end, currency, revenue, net_income,
-                    operating_cash_flow, capex, provenance, universe_version, collected_at
-                    from {TABLE} where cik = %s order by fiscal_end desc limit 5""",
+                    operating_cash_flow, capex, provenance, universe_version, collected_at,
+                    coalesce(to_jsonb(t)->'sector_metrics', '{{}}'::jsonb) as sector_metrics
+                    from {TABLE} as t where cik = %s order by fiscal_end desc limit 5""",
                 (cik,),
             )
             names = [col.name if hasattr(col, "name") else col[0] for col in cursor.description]

@@ -66,7 +66,8 @@ The collector SHALL calculate free cash flow as operating cash flow minus positi
 #### Scenario: Financial company
 
 - **WHEN** the constituent snapshot identifies a bank, insurer or other financial company
-- **THEN** the result is Separate review until sector specific rules are defined
+- **THEN** the collector uses the financial sector checks where defined
+- **AND** industries without a profile receive Separate review
 
 ### Requirement: Safe repeatable storage
 

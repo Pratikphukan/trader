@@ -31,10 +31,18 @@ def show_financial_health(database_url: str) -> None:
                 "Run its batch manually in GitHub Actions to check for available filings.")
         return
 
-    health = assess_health(rows, company.sector)
+    health = assess_health(rows, company.sector, company.industry)
     st.metric("Financial health", health.status)
     if health.status == "Separate review":
         st.info(health.reasons[0])
+    elif health.checks:
+        for check in health.checks:
+            st.write(check)
+        for reason in health.reasons:
+            st.write(reason)
+    elif health.status == "Unknown" and company.sector.casefold() == "financials":
+        for reason in health.reasons:
+            st.write(reason)
     else:
         st.write(f"Profitable years: {health.profitable_years}/5")
         st.write(f"Positive operating cash flow years: {health.positive_ocf_years}/5")
@@ -50,6 +58,12 @@ def show_financial_health(database_url: str) -> None:
         "Capex ($)": row["capex"],
         "Free cash flow ($)": free_cash_flow(row),
     } for row in rows]
+    if company.sector.casefold() == "financials":
+        for item, row in zip(display, rows):
+            for name, label in (("assets", "Assets ($)"), ("equity", "Book equity ($)"),
+                                ("claims_incurred", "Claims incurred ($)"),
+                                ("premiums_earned", "Earned premiums ($)")):
+                item[label] = (row.get("sector_metrics") or {}).get(name, {}).get("value")
     frame = pd.DataFrame(display)
     for column in frame.columns[1:]:
         frame[column] = pd.to_numeric(frame[column], errors="coerce")
@@ -57,7 +71,7 @@ def show_financial_health(database_url: str) -> None:
 
     filings = {}
     for row in rows:
-        for fact in (row["provenance"] or {}).values():
+        for fact in [*(row["provenance"] or {}).values(), *(row.get("sector_metrics") or {}).values()]:
             accession = fact.get("accession", "")
             if accession:
                 filings[accession] = fact.get("filed", "")

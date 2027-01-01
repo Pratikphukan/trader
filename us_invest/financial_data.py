@@ -4,7 +4,7 @@ from __future__ import annotations
 import csv
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -22,6 +22,13 @@ TAGS = {
     "operating_cash_flow": ("NetCashProvidedByUsedInOperatingActivities",),
     "capex": ("PaymentsToAcquirePropertyPlantAndEquipment",),
 }
+SECTOR_TAGS = {
+    "assets": ("Assets", "instant"),
+    "equity": ("StockholdersEquity", "instant"),
+    "claims_incurred": (("PolicyholderBenefitsAndClaimsIncurredNet",
+                         "IncurredClaimsPropertyCasualtyAndLiability"), "duration"),
+    "premiums_earned": (("PremiumsEarnedNet", "PremiumsEarnedNetPropertyAndCasualty"), "duration"),
+}
 
 
 class FinancialError(RuntimeError):
@@ -34,6 +41,7 @@ class Company:
     name: str
     sector: str
     cik: str
+    industry: str = ""
 
 
 @dataclass(frozen=True)
@@ -46,6 +54,7 @@ class AnnualFinancials:
     capex: Decimal | None
     provenance: dict[str, dict[str, str]]
     currency: str = "USD"
+    sector_metrics: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -56,6 +65,7 @@ class Health:
     positive_fcf_years: int
     latest_fcf: Decimal | None
     reasons: tuple[str, ...]
+    checks: tuple[str, ...] = ()
 
 
 def load_universe(path: Path = UNIVERSE_PATH) -> list[Company]:
@@ -75,7 +85,8 @@ def load_universe(path: Path = UNIVERSE_PATH) -> list[Company]:
             if not cik.isdigit() or int(cik) <= 0 or not sector or not name or symbol in seen:
                 raise ValueError("invalid company")
             seen.add(symbol)
-            companies.append(Company(symbol, name, sector, f"{int(cik):010d}"))
+            companies.append(Company(symbol, name, sector, f"{int(cik):010d}",
+                                     row.get("GICS Sub-Industry", "").strip()))
         if not companies:
             raise ValueError("empty universe")
         return sorted(companies, key=lambda company: company.symbol)
@@ -125,6 +136,48 @@ def has_annual_filing_facts(payload: Mapping[str, Any]) -> bool:
                 ):
                     return True
     return False
+
+
+def _sector_metrics(gaap: Mapping[str, Any], start: date, end: date) -> dict[str, dict[str, str]]:
+    """Read USD metrics for the same fiscal end, retaining filing provenance."""
+    result = {}
+    for name, (tags, period) in SECTOR_TAGS.items():
+        tags = (tags,) if isinstance(tags, str) else tags
+        facts = []
+        for tag in tags:
+            entry = gaap.get(tag)
+            units = entry.get("units", {}) if isinstance(entry, dict) else {}
+            values = units.get("USD", []) if isinstance(units, dict) else []
+            if isinstance(values, list):
+                facts.extend((tag, fact) for fact in values)
+        candidates = []
+        for tag, fact in facts:
+            if not isinstance(fact, dict) or fact.get("form") not in {"10-K", "10-K/A"}:
+                continue
+            try:
+                filed = date.fromisoformat(fact["filed"])
+                accession = fact["accn"]
+                value = _decimal(fact.get("val"))
+                if fact.get("end") != end.isoformat() or filed < end or value is None:
+                    continue
+                if period == "instant" and fact.get("start"):
+                    continue
+                if period == "duration" and fact.get("start") != start.isoformat():
+                    continue
+                if not isinstance(accession, str) or not re.fullmatch(r"\d{10}-\d{2}-\d{6}", accession):
+                    continue
+                candidates.append((tags.index(tag), filed, accession, value, fact["form"], tag))
+            except (KeyError, TypeError, ValueError):
+                continue
+        if not candidates:
+            continue
+        priority, filed, accession, value, form, tag = max(
+            candidates, key=lambda item: (item[1], item[2], -item[0]))
+        if len({item[3] for item in candidates if item[:3] == (priority, filed, accession)}) != 1:
+            continue
+        result[name] = {"value": str(value), "tag": tag, "filed": filed.isoformat(),
+                        "accession": accession, "form": form}
+    return result
 
 
 def parse_company_facts(payload: Mapping[str, Any]) -> list[AnnualFinancials]:
@@ -191,7 +244,8 @@ def parse_company_facts(payload: Mapping[str, Any]) -> list[AnnualFinancials]:
             if field == "capex" and value < 0:
                 values[field] = None
                 provenance[field]["issue"] = "negative capex"
-        years.append(AnnualFinancials(start, end, **values, provenance=provenance))
+        years.append(AnnualFinancials(start, end, **values, provenance=provenance,
+                                      sector_metrics=_sector_metrics(gaap, start, end)))
     return years
 
 
@@ -202,11 +256,84 @@ def free_cash_flow(row: Mapping[str, Any]) -> Decimal | None:
     return ocf - capex
 
 
-def assess_health(rows: Sequence[Mapping[str, Any]], sector: str) -> Health:
+def financial_profile(industry: str) -> str:
+    name = industry.casefold()
+    if name in {"diversified banks", "regional banks"}:
+        return "bank"
+    if name in {"property & casualty insurance", "life & health insurance",
+                "multi-line insurance", "reinsurance"}:
+        return "insurance"
+    if name in {"asset management & custody banks", "insurance brokers",
+                "financial exchanges & data", "transaction & payment processing services"}:
+        return "fee"
+    return "other"
+
+
+def _metric(row: Mapping[str, Any], name: str) -> Decimal | None:
+    try:
+        value = Decimal(str(row["sector_metrics"][name]["value"]))
+        return value if value.is_finite() else None
+    except (KeyError, TypeError, InvalidOperation):
+        return None
+
+
+def _financial_health(ordered: Sequence[Mapping[str, Any]], industry: str) -> Health:
+    profile = financial_profile(industry)
+    if profile == "other":
+        return Health("Separate review", 0, 0, 0, None, ("This financial industry needs separate checks.",))
+    if profile == "fee":
+        return assess_health(ordered, "Industrials")
+    if len(ordered) != 5 or any(not 350 <= (a["fiscal_end"] - b["fiscal_end"]).days <= 380
+                                for a, b in zip(ordered, ordered[1:])):
+        return Health("Unknown", 0, 0, 0, None, ("Five consecutive fiscal years are required.",))
+    income = [row.get("net_income") for row in ordered]
+    equity = [_metric(row, "equity") for row in ordered]
+    assets = [_metric(row, "assets") for row in ordered]
+    profits = sum(value is not None and value > 0 for value in income)
+    if any(value is None for value in income + equity) or (profile == "bank" and any(
+        value is None or value <= 0 for value in assets
+    )):
+        return Health("Unknown", profits, 0, 0, None,
+                      ("Five years of net income and equity are required, plus positive assets for banks.",))
+    checks = [f"Positive net income: {profits}/5 years (requires 4/5 and latest positive)."]
+    reasons = []
+    if profits < 4 or income[0] <= 0:
+        reasons.append("Net income must be positive in at least 4/5 years and in the latest year.")
+    if profile == "bank":
+        ratios = [e / a for e, a in zip(equity, assets)]
+        count = sum(r >= Decimal("0.05") for r in ratios)
+        checks.append(f"Book equity/assets: latest {ratios[0]:.1%}; at least 5% in {count}/5 years.")
+        if count < 4 or ratios[0] < Decimal("0.05"):
+            reasons.append("Book equity/assets must be at least 5% in 4/5 years and the latest year.")
+    else:
+        if any(e <= 0 for e in equity):
+            reasons.append("Book equity must be positive in all five years.")
+        returns = [i / e if e > 0 else None for i, e in zip(income, equity)]
+        count = sum(r is not None and r >= Decimal("0.05") for r in returns)
+        latest = f"{returns[0]:.1%}" if returns[0] is not None else "n/a"
+        checks.append(f"Net income/year-end equity: latest {latest}; at least 5% in {count}/5 years.")
+        if count < 4 or returns[0] is None or returns[0] < Decimal("0.05"):
+            reasons.append("Net income/year-end equity must be at least 5% in 4/5 years and the latest year.")
+        if industry.casefold() == "property & casualty insurance":
+            claims = [_metric(row, "claims_incurred") for row in ordered]
+            premiums = [_metric(row, "premiums_earned") for row in ordered]
+            if any(v is None for v in claims) or any(v is None or v <= 0 for v in premiums):
+                return Health("Unknown", profits, 0, 0, None,
+                              ("Five years of claims and positive earned premiums are required.",),
+                              tuple(checks))
+            ratios = [c / p for c, p in zip(claims, premiums)]
+            count = sum(0 <= r < 1 for r in ratios)
+            checks.append(f"Claims/earned premiums: latest {ratios[0]:.1%}; below 100% in {count}/5 years (excludes expenses).")
+            if count < 4 or not 0 <= ratios[0] < 1:
+                reasons.append("Claims/earned premiums must be between 0% and 100% (exclusive of 100%) in 4/5 years and the latest year.")
+    return Health("Review" if reasons else "Pass", profits, 0, 0, None, tuple(reasons), tuple(checks))
+
+
+def assess_health(rows: Sequence[Mapping[str, Any]], sector: str, industry: str = "") -> Health:
     """Evaluate the latest five comparable stored fiscal years."""
-    if sector.casefold() == "financials":
-        return Health("Separate review", 0, 0, 0, None, ("Financial companies need sector specific checks.",))
     ordered = sorted(rows, key=lambda row: row["fiscal_end"], reverse=True)[:5]
+    if sector.casefold() == "financials":
+        return _financial_health(ordered, industry)
     profits = sum(row.get("net_income") is not None and row["net_income"] > 0 for row in ordered)
     ocfs = sum(row.get("operating_cash_flow") is not None and row["operating_cash_flow"] > 0 for row in ordered)
     fcfs = [free_cash_flow(row) for row in ordered]
