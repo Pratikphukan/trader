@@ -128,3 +128,30 @@ def read_company(conn: Any, cik: str) -> list[dict]:
         if getattr(exc, "sqlstate", None) == "42P01":
             return []
         raise FinancialError("Could not read annual financials.") from None
+
+
+def read_screen_rows(conn: Any, ciks: Sequence[str]) -> dict[str, list[dict]]:
+    """Read at most five annual rows per issuer in one query."""
+    if not ciks:
+        return {}
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(f"""
+                select cik, fiscal_end, net_income, operating_cash_flow, capex,
+                       coalesce(to_jsonb(r)->'sector_metrics', '{{}}'::jsonb) as sector_metrics
+                from (
+                    select t.*, row_number() over (partition by cik order by fiscal_end desc) as rn
+                    from {TABLE} as t where cik = any(%s)
+                ) as r
+                where rn <= 5 order by cik, fiscal_end desc
+            """, (list(dict.fromkeys(ciks)),))
+            names = [col.name if hasattr(col, "name") else col[0] for col in cursor.description]
+            grouped: dict[str, list[dict]] = {}
+            for row in cursor.fetchall():
+                item = dict(zip(names, row))
+                grouped.setdefault(item.pop("cik"), []).append(item)
+            return grouped
+    except Exception as exc:
+        if getattr(exc, "sqlstate", None) == "42P01":
+            return {}
+        raise FinancialError("Could not read the financial health shortlist.") from None
