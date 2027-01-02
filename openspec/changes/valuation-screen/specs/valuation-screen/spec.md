@@ -17,17 +17,19 @@ remain unavailable.
 ### Requirement: Relative valuation
 
 The dashboard SHALL show valuation for financial-health Pass securities.
-It SHALL use fresh positive observations no older than 14 days, prefer
-industry peers with at least five distinct issuers, and fall back to sector
-peers independently for trailing and forward P/E. It SHALL show both company
-multiples, peer medians, percentage differences, peer counts and full distinct
-issuer counts. The valuation label SHALL use trailing P/E with 20% bands.
+It SHALL use the same distinct issuers for both medians, requiring fresh
+positive trailing and forward P/E observations no older than 14 days.
+It SHALL prefer industry peers with at least five paired issuers and fall
+back to sector peers otherwise. It SHALL show both company multiples, peer
+medians, percentage differences, shared peer count and full distinct issuer
+count. The valuation label SHALL use trailing P/E with 20% bands.
 Forward P/E SHALL be shown as supporting context.
 
 #### Scenario: Insufficient data
 
-- **WHEN** a multiple is missing or stale, or fewer than five peers exist
-- **THEN** its comparison is Unknown
+- **WHEN** either company multiple is missing or stale, or fewer than five
+  paired peers exist in the sector
+- **THEN** the comparison is Unknown
 
 #### Scenario: Nonpositive multiple
 

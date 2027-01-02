@@ -87,9 +87,10 @@ python -m us_invest.valuation_collect --batch 1-50
 Open **Financial health → Valuation** in Streamlit. The view uses trailing
 and forward P/E from Yahoo Finance via yfinance, an unofficial source.
 Trailing P/E drives the valuation label. Forward P/E is a supporting check.
-Each metric compares passing stocks with available industry peers, falling
-back to sector peers. At least five distinct issuers and observations within
-14 days are required. Peer counts and full group sizes show coverage.
+Both medians use the same issuers with fresh, positive trailing and forward
+P/E. Industry peers are preferred, with sector fallback if fewer than five
+paired issuers qualify. Both company values must also be fresh and positive
+for comparison. Peer count and full group size show coverage.
 The 20% bands are screening heuristics. A lower multiple can reflect risk or
 weak expected growth. Estimates can change or be wrong.
 

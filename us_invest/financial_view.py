@@ -50,9 +50,9 @@ def _show_valuation(database_url: str) -> None:
     st.metric("Passing stocks with a peer comparison", int((frame["Valuation"].isin(
         ["Below peer median", "Near peer median", "Above peer median"]
     )).sum()))
-    st.caption("Industry peers are preferred, with sector fallback. The median includes "
-               "all available issuers in the snapshot. Each P/E has its own peer group and "
-               "fresh positive count, out of the full group size.")
+    st.caption("Both medians use the same issuers with fresh positive trailing and forward P/E. "
+               "Industry peers are preferred, with sector fallback. Peer count shows eligible "
+               "issuers out of the full group size.")
     labels = st.multiselect("Valuation", ["Below peer median", "Near peer median", "Above peer median",
                                          "Not meaningful", "Unknown"], key="valuation_labels")
     sectors = st.multiselect("Sector", sorted(frame["Sector"].unique()), key="valuation_sectors")
