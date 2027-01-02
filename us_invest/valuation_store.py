@@ -24,11 +24,10 @@ def save_snapshot(conn: Any, symbol: str, observed_on, forward_pe) -> None:
                 insert into us_valuation_snapshots (symbol, observed_on, forward_pe, source)
                 values (%s, %s, %s, 'Yahoo Finance via yfinance')
                 on conflict (symbol) do update set
-                  forward_pe = case when excluded.observed_on = us_valuation_snapshots.observed_on
-                    then coalesce(excluded.forward_pe, us_valuation_snapshots.forward_pe)
-                    else excluded.forward_pe end,
+                  forward_pe = excluded.forward_pe,
                   observed_on = excluded.observed_on, source = excluded.source, collected_at = now()
-                where excluded.observed_on >= us_valuation_snapshots.observed_on
+                where excluded.forward_pe is not null
+                  and excluded.observed_on >= us_valuation_snapshots.observed_on
             """, (symbol, observed_on, forward_pe))
         conn.commit()
     except Exception:

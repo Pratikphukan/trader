@@ -50,7 +50,8 @@ def _show_valuation(database_url: str) -> None:
         ["Below peer median", "Near peer median", "Above peer median"]
     )).sum()))
     st.caption("Industry peers are preferred, with sector fallback. The median includes "
-               "all available issuers in the snapshot.")
+               "all available issuers in the snapshot. Peer count is the number with fresh "
+               "positive P/E, out of the full peer group size.")
     labels = st.multiselect("Valuation", ["Below peer median", "Near peer median", "Above peer median",
                                          "Not meaningful", "Unknown"], key="valuation_labels")
     sectors = st.multiselect("Sector", sorted(frame["Sector"].unique()), key="valuation_sectors")

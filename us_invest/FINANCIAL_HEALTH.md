@@ -88,8 +88,11 @@ Open **Financial health → Valuation** in Streamlit. The view uses forward
 P/E from Yahoo Finance via yfinance, an unofficial source. It compares
 passing stocks with available industry peers, falling back to sector peers.
 At least five distinct issuers and observations within 14 days are required.
+The peer count and full group size show how much of the group was collected.
 The 20% bands are screening heuristics. A lower multiple can reflect risk or
 weak expected growth. Estimates can change or be wrong.
 
 Only the latest P/E observation per symbol is stored. Missing or stale data is Unknown.
+If Yahoo temporarily omits P/E, the previous value keeps its original date
+and becomes stale after 14 days.
 Nonpositive P/E is Not meaningful. The view never writes data or places orders.

@@ -39,16 +39,16 @@ def valuation_screen(
         if (as_of - day).days <= FRESH_DAYS and value is not None and value > 0:
             latest[company.symbol] = (day, value)
 
-    industries, sectors = defaultdict(list), defaultdict(list)
-    counted = set()
+    industries, sectors = defaultdict(dict), defaultdict(dict)
+    industry_sizes, sector_sizes = defaultdict(set), defaultdict(set)
     for company in companies:
+        industry_key = (company.sector, company.industry)
+        industry_sizes[industry_key].add(company.cik)
+        sector_sizes[company.sector].add(company.cik)
         if company.symbol in latest:
-            if company.cik in counted:
-                continue
-            counted.add(company.cik)
             value = latest[company.symbol][1]
-            industries[(company.sector, company.industry)].append(value)
-            sectors[company.sector].append(value)
+            industries[industry_key].setdefault(company.cik, value)
+            sectors[company.sector].setdefault(company.cik, value)
 
     result = []
     for company in companies:
@@ -56,7 +56,7 @@ def valuation_screen(
             continue
         item = {"Symbol": company.symbol, "Company": company.name, "Sector": company.sector,
                 "Industry": company.industry, "Observed on": None, "Forward P/E": None,
-                "Peer group": None, "Peer count": None, "Peer median P/E": None,
+                "Peer group": None, "Peer count": None, "Peer group size": None, "Peer median P/E": None,
                 "Vs peer median (%)": None, "Valuation": "Unknown"}
         if company.symbol in observed:
             day, value = observed[company.symbol]
@@ -67,14 +67,17 @@ def valuation_screen(
             result.append(item)
             continue
         day, pe = latest[company.symbol]
-        peers = industries[(company.sector, company.industry)] if company.industry else []
+        industry_key = (company.sector, company.industry)
+        peers = industries[industry_key] if company.industry else {}
         group = "Industry"
+        group_size = len(industry_sizes[industry_key])
         if len(peers) < MIN_PEERS:
             peers, group = sectors[company.sector], "Sector"
+            group_size = len(sector_sizes[company.sector])
         item.update({"Observed on": day, "Forward P/E": float(pe),
-                     "Peer group": group, "Peer count": len(peers)})
+                     "Peer group": group, "Peer count": len(peers), "Peer group size": group_size})
         if len(peers) >= MIN_PEERS:
-            middle = median(peers)
+            middle = median(peers.values())
             difference = (pe / middle - 1) * 100
             label = ("Below peer median" if difference <= -20 else
                      "Above peer median" if difference >= 20 else "Near peer median")

@@ -57,6 +57,47 @@ def test_insufficient_peers_stays_unknown():
     assert rows[0]["Forward P/E"] == 12
 
 
+def test_partial_peer_group_reports_full_issuer_count():
+    companies = [Company(f"S{i}", f"Company {i}", "Technology", str(i), "Software") for i in range(22)]
+    companies.append(Company("CLASS", "Share class", "Technology", "0", "Software"))
+    data = {c.symbol: snapshot(10) for c in companies[:8]}
+    data["CLASS"] = snapshot(10)
+    row = valuation_screen(companies, {"S0"}, data, DAY)[0]
+    assert row["Peer group"] == "Industry"
+    assert row["Peer count"] == 8
+    assert row["Peer group size"] == 22
+
+
+def test_null_snapshot_does_not_advance_stored_observation():
+    from us_invest import valuation_store
+
+    class Cursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def execute(self, sql, params):
+            self.sql, self.params = sql, params
+
+    class Connection:
+        def __init__(self):
+            self.cur = Cursor()
+
+        def cursor(self):
+            return self.cur
+
+        def commit(self):
+            pass
+
+    conn = Connection()
+    valuation_store.save_snapshot(conn, "TEST", DAY, None)
+    assert "excluded.forward_pe is not null" in conn.cur.sql
+    assert "excluded.observed_on >= us_valuation_snapshots.observed_on" in conn.cur.sql
+    assert conn.cur.params == ("TEST", DAY, None)
+
+
 @pytest.mark.parametrize("value", [None, float("nan"), float("inf"), True, "bad"])
 def test_invalid_multiple_is_missing(value):
     assert finite_pe(value) is None
