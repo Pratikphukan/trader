@@ -3,21 +3,65 @@ from __future__ import annotations
 
 import pandas as pd
 import streamlit as st
+from datetime import datetime, timezone
 
-from us_invest import financial_store, store
+from us_invest import financial_store, store, valuation_store
 from us_invest.financial_data import FinancialError, assess_health, free_cash_flow, load_universe
 from us_invest.financial_screen import screen_companies
+from us_invest.valuation import valuation_screen
 
 
 def show_financial_health(database_url: str) -> None:
     st.subheader("US financial health")
     st.caption("Reported annual financials. Health checks are screening rules, not investment recommendations.")
-    view = st.radio("View", ["Passing stocks", "Company details"], horizontal=True,
+    view = st.radio("View", ["Passing stocks", "Valuation", "Company details"], horizontal=True,
                     key="financial_health_view")
     if view == "Passing stocks":
         _show_passing_stocks(database_url)
+    elif view == "Valuation":
+        _show_valuation(database_url)
     else:
         _show_company_details(database_url)
+
+
+def _show_valuation(database_url: str) -> None:
+    as_of = datetime.now(timezone.utc).date()
+    try:
+        companies = load_universe()
+        conn = store.connect(database_url)
+        try:
+            rows = financial_store.read_screen_rows(conn, [c.cik for c in companies])
+            snapshots = valuation_store.read_snapshots(conn, [c.symbol for c in companies])
+        finally:
+            conn.close()
+        passing, _ = screen_companies(companies, rows)
+        results = valuation_screen(companies, {r["Symbol"] for r in passing}, snapshots, as_of)
+    except (FinancialError, store.StoreError) as exc:
+        st.error(str(exc))
+        return
+    st.caption("Forward P/E from Yahoo Finance snapshots. Comparisons use fresh positive P/E "
+               "within 14 days, with at least five issuers per peer group. This is a relative "
+               "screen, not a buy or sell signal.")
+    if not results:
+        st.info("No stocks pass the financial health rules yet.")
+        return
+    frame = pd.DataFrame(results)
+    st.metric("Passing stocks with a peer comparison", int((frame["Valuation"].isin(
+        ["Below peer median", "Near peer median", "Above peer median"]
+    )).sum()))
+    st.caption("Industry peers are preferred, with sector fallback. The median includes "
+               "all available issuers in the snapshot. Peer count is the number with fresh "
+               "positive P/E, out of the full peer group size.")
+    labels = st.multiselect("Valuation", ["Below peer median", "Near peer median", "Above peer median",
+                                         "Not meaningful", "Unknown"], key="valuation_labels")
+    sectors = st.multiselect("Sector", sorted(frame["Sector"].unique()), key="valuation_sectors")
+    if labels:
+        frame = frame[frame["Valuation"].isin(labels)]
+    if sectors:
+        frame = frame[frame["Sector"].isin(sectors)]
+    st.dataframe(frame, hide_index=True)
+    st.caption("Below/above means at least 20% below/above the peer median. "
+               "Forward earnings estimates can be wrong. Unknown includes missing or stale data.")
 
 
 def _show_passing_stocks(database_url: str) -> None:
