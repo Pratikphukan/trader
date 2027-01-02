@@ -8,14 +8,15 @@ date, so each can age out independently. The collector adds the trailing
 columns to existing tables on its next run.
 
 The dashboard displays financial-health Pass securities. Trailing P/E drives
-the valuation label and forward P/E is a separate supporting comparison.
-Each metric uses fresh positive observations and the median of available
-issuers in the same GICS sub-industry, falling back to sector when fewer than
-five issuers are available. Each CIK counts once per metric. A difference of
-at least 20% is labeled below or above the trailing peer median. These are
-descriptive screening thresholds. Nonpositive multiples are not meaningful.
-Missing, stale or insufficient peer data remains Unknown.
+the valuation label and forward P/E is a supporting comparison. Both medians
+use the same distinct issuers with fresh positive values for both metrics.
+Prefer the same GICS sub-industry when at least five paired issuers qualify,
+otherwise use the sector. A CIK counts once, using a symbol with both values.
+A company must also have both fresh positive values for comparison. A
+nonpositive trailing multiple is Not meaningful. Other incomplete comparisons
+remain Unknown.
 
-Show the number of fresh positive observations alongside the full number of
-distinct issuers in each selected peer group. A median may be based on a
-partial sample. Historical valuation is outside the scope of this screen.
+A difference of at least 20% is labeled below or above the trailing peer
+median. These are descriptive screening thresholds. Show the shared eligible
+issuer count alongside the full distinct issuer count for the selected group.
+Historical valuation is outside the scope of this screen.

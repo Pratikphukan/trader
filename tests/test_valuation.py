@@ -24,7 +24,7 @@ def test_peer_median_uses_all_issuers_and_only_displays_passing():
     rows = valuation_screen(companies, {"S1", "S6"}, data, DAY)
     assert [r["Valuation"] for r in rows] == ["Below peer median", "Above peer median"]
     assert rows[0]["Peer trailing P/E"] == 10
-    assert rows[0]["Trailing peer count"] == 6
+    assert rows[0]["Peer count"] == 6
     assert rows[0]["Trailing vs peer (%)"] == -50
 
 
@@ -45,8 +45,8 @@ def test_sector_fallback_deduplicates_share_classes():
     companies.append(Company("CLASS", "Share class", "Technology", "1", "Small industry"))
     data = {c.symbol: snapshot(10) for c in companies}
     row = valuation_screen(companies, {"S1"}, data, DAY)[0]
-    assert row["Trailing peer group"] == "Sector"
-    assert row["Trailing peer count"] == 6
+    assert row["Peer group"] == "Sector"
+    assert row["Peer count"] == 6
     assert "Own median P/E" not in row
 
 
@@ -63,9 +63,9 @@ def test_partial_peer_group_reports_full_issuer_count():
     data = {c.symbol: snapshot(10) for c in companies[:8]}
     data["CLASS"] = snapshot(10)
     row = valuation_screen(companies, {"S0"}, data, DAY)[0]
-    assert row["Trailing peer group"] == "Industry"
-    assert row["Trailing peer count"] == 8
-    assert row["Trailing group size"] == 22
+    assert row["Peer group"] == "Industry"
+    assert row["Peer count"] == 8
+    assert row["Peer group size"] == 22
 
 
 def test_null_snapshot_does_not_advance_stored_observation():
@@ -176,7 +176,7 @@ def test_valuation_dashboard_renders_and_filters(monkeypatch):
     assert app.dataframe[0].value.empty
 
 
-def test_trailing_drives_label_and_forward_has_independent_peer_comparison():
+def test_trailing_drives_label_and_forward_uses_shared_peers():
     companies = universe()
     data = {c.symbol: snapshot(20) for c in companies}
     data["S1"] = {"observed_on": DAY, "forward_pe": 30,
@@ -198,7 +198,8 @@ def test_stale_trailing_does_not_inherit_forward_date_or_peers():
     assert row["Valuation"] == "Unknown"
     assert row["Trailing P/E"] is None
     assert row["Forward P/E"] == 12
-    assert row["Forward peer count"] == 6
+    assert row["Peer count"] is None
+    assert row["Peer forward P/E"] is None
     assert row["Trailing observed on"] == DAY - timedelta(days=15)
 
 
@@ -214,3 +215,49 @@ def test_collector_reads_both_multiples_from_one_response():
     result = fetch_valuation("ABC", ticker_factory=lambda _: type("Ticker", (), {
         "get_info": lambda self: {"forwardPE": 12, "trailingPE": 16}})())
     assert result == (Decimal(12), Decimal(16))
+
+
+def test_shared_peers_fall_back_to_sector_when_industry_lacks_pairs():
+    companies = universe() + [Company("OTHER", "Other", "Technology", "7", "Hardware")]
+    data = {c.symbol: snapshot(20) for c in companies}
+    data["S1"] = snapshot(10)
+    data["S2"]["forward_pe"] = None
+    data["S3"]["trailing_observed_on"] = DAY - timedelta(days=15)
+    row = valuation_screen(companies, {"S1"}, data, DAY)[0]
+    assert row["Peer group"] == "Sector"
+    assert row["Peer count"] == 5
+    assert row["Peer group size"] == 7
+    assert row["Peer trailing P/E"] == row["Peer forward P/E"] == 20
+
+
+def test_shared_peers_require_both_fresh_positive_values():
+    companies = universe()
+    data = {c.symbol: snapshot(20) for c in companies}
+    data["S2"]["forward_pe"] = -1
+    data["S3"]["trailing_pe"] = None
+    row = valuation_screen(companies, {"S1"}, data, DAY)[0]
+    assert row["Peer group"] == "Sector"
+    assert row["Peer count"] == 4
+    assert row["Valuation"] == "Unknown"
+    assert row["Peer trailing P/E"] is None
+    assert row["Peer forward P/E"] is None
+
+
+def test_shared_issuer_requires_one_symbol_with_both_values():
+    companies = universe()[:4] + [Company("CLASS", "Share class", "Technology", "1", "Software")]
+    data = {c.symbol: snapshot(20) for c in companies}
+    data["S1"]["forward_pe"] = None
+    data["CLASS"]["trailing_pe"] = None
+    row = valuation_screen(companies, {"S2"}, data, DAY)[0]
+    assert row["Peer count"] == 3
+    assert row["Peer group size"] == 4
+    assert row["Valuation"] == "Unknown"
+
+
+def test_missing_forward_keeps_trailing_visible_but_comparison_unknown():
+    data = {c.symbol: snapshot(20) for c in universe()}
+    data["S1"]["forward_pe"] = None
+    row = valuation_screen(universe(), {"S1"}, data, DAY)[0]
+    assert row["Trailing P/E"] == 20
+    assert row["Valuation"] == "Unknown"
+    assert row["Peer trailing P/E"] is None
