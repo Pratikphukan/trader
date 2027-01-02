@@ -1,4 +1,4 @@
-"""Manually collect forward P/E snapshots for one universe batch."""
+"""Manually collect trailing and forward P/E snapshots for one universe batch."""
 from __future__ import annotations
 
 import argparse
@@ -14,7 +14,7 @@ from us_invest.financial_data import BATCH_SIZE, FinancialError, load_universe, 
 from us_invest.valuation import finite_pe
 
 
-def fetch_forward_pe(symbol: str, *, ticker_factory=None, sleep=time.sleep):
+def fetch_valuation(symbol: str, *, ticker_factory=None, sleep=time.sleep):
     if ticker_factory is None:
         import yfinance as yf
         ticker_factory = yf.Ticker
@@ -24,7 +24,7 @@ def fetch_forward_pe(symbol: str, *, ticker_factory=None, sleep=time.sleep):
             info = ticker_factory(yahoo_symbol).get_info()
             if not isinstance(info, dict) or not info:
                 raise ValueError("empty response")
-            return finite_pe(info.get("forwardPE"))
+            return finite_pe(info.get("forwardPE")), finite_pe(info.get("trailingPE"))
         except Exception:
             if attempt == 2:
                 raise FinancialError("Yahoo Finance request failed.") from None
@@ -53,10 +53,11 @@ def main(argv=None) -> int:
             valuation_store.ensure_table(conn)
             for company in companies:
                 try:
-                    pe = fetch_forward_pe(company.symbol)
-                    valuation_store.save_snapshot(conn, company.symbol, day, pe)
-                    missing += int(pe is None)
-                    print(f"{company.symbol}: {'P/E unavailable' if pe is None else 'saved'}")
+                    forward, trailing = fetch_valuation(company.symbol)
+                    valuation_store.save_snapshot(conn, company.symbol, day, forward, trailing)
+                    missing += int(forward is None or trailing is None)
+                    print(f"{company.symbol}: forward {'available' if forward is not None else 'unavailable'}, "
+                          f"trailing {'available' if trailing is not None else 'unavailable'}")
                 except FinancialError as exc:
                     failed += 1
                     print(f"{company.symbol}: {exc}", file=sys.stderr)

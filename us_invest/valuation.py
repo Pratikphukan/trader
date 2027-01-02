@@ -1,4 +1,4 @@
-"""Forward P/E screening using observed, dated snapshots."""
+"""Relative valuation screening using dated P/E observations."""
 from __future__ import annotations
 
 from collections import defaultdict
@@ -23,17 +23,14 @@ def finite_pe(value) -> Decimal | None:
         return None
 
 
-def valuation_screen(
-    companies: Sequence[Company], passing: set[str], snapshots: Mapping[str, dict], as_of: date
-) -> list[dict]:
-    """Compare fresh positive multiples with industry peers, then sector peers."""
+def _compare(companies, snapshots, as_of, value_key, date_key):
     latest, observed = {}, {}
     for company in companies:
         row = snapshots.get(company.symbol)
         if not row:
             continue
-        day, value = row["observed_on"], finite_pe(row.get("forward_pe"))
-        if day > as_of:
+        day, value = row.get(date_key), finite_pe(row.get(value_key))
+        if day is None or day > as_of:
             continue
         observed[company.symbol] = (day, value)
         if (as_of - day).days <= FRESH_DAYS and value is not None and value > 0:
@@ -42,46 +39,63 @@ def valuation_screen(
     industries, sectors = defaultdict(dict), defaultdict(dict)
     industry_sizes, sector_sizes = defaultdict(set), defaultdict(set)
     for company in companies:
-        industry_key = (company.sector, company.industry)
-        industry_sizes[industry_key].add(company.cik)
+        key = (company.sector, company.industry)
+        industry_sizes[key].add(company.cik)
         sector_sizes[company.sector].add(company.cik)
         if company.symbol in latest:
             value = latest[company.symbol][1]
-            industries[industry_key].setdefault(company.cik, value)
+            industries[key].setdefault(company.cik, value)
             sectors[company.sector].setdefault(company.cik, value)
 
+    comparisons = {}
+    for company in companies:
+        symbol = company.symbol
+        item = {"day": None, "pe": None, "group": None, "count": None,
+                "size": None, "median": None, "difference": None, "label": "Unknown"}
+        if symbol in observed:
+            day, value = observed[symbol]
+            item["day"] = day
+            if (as_of - day).days <= FRESH_DAYS and value is not None and value <= 0:
+                item["label"] = "Not meaningful"
+        if symbol in latest:
+            day, pe = latest[symbol]
+            key = (company.sector, company.industry)
+            peers = industries[key] if company.industry else {}
+            group, size = "Industry", len(industry_sizes[key])
+            if len(peers) < MIN_PEERS:
+                peers, group = sectors[company.sector], "Sector"
+                size = len(sector_sizes[company.sector])
+            item.update(day=day, pe=float(pe), group=group, count=len(peers), size=size)
+            if len(peers) >= MIN_PEERS:
+                middle = median(peers.values())
+                difference = (pe / middle - 1) * 100
+                label = ("Below peer median" if difference <= -20 else
+                         "Above peer median" if difference >= 20 else "Near peer median")
+                item.update(median=float(middle), difference=float(difference), label=label)
+        comparisons[symbol] = item
+    return comparisons
+
+
+def valuation_screen(
+    companies: Sequence[Company], passing: set[str], snapshots: Mapping[str, dict], as_of: date
+) -> list[dict]:
+    """Use trailing P/E for the label and forward P/E as a separate cross-check."""
+    trailing = _compare(companies, snapshots, as_of, "trailing_pe", "trailing_observed_on")
+    forward = _compare(companies, snapshots, as_of, "forward_pe", "observed_on")
     result = []
     for company in companies:
         if company.symbol not in passing:
             continue
-        item = {"Symbol": company.symbol, "Company": company.name, "Sector": company.sector,
-                "Industry": company.industry, "Observed on": None, "Forward P/E": None,
-                "Peer group": None, "Peer count": None, "Peer group size": None, "Peer median P/E": None,
-                "Vs peer median (%)": None, "Valuation": "Unknown"}
-        if company.symbol in observed:
-            day, value = observed[company.symbol]
-            item["Observed on"] = day
-            if (as_of - day).days <= FRESH_DAYS and value is not None and value <= 0:
-                item["Valuation"] = "Not meaningful"
-        if company.symbol not in latest:
-            result.append(item)
-            continue
-        day, pe = latest[company.symbol]
-        industry_key = (company.sector, company.industry)
-        peers = industries[industry_key] if company.industry else {}
-        group = "Industry"
-        group_size = len(industry_sizes[industry_key])
-        if len(peers) < MIN_PEERS:
-            peers, group = sectors[company.sector], "Sector"
-            group_size = len(sector_sizes[company.sector])
-        item.update({"Observed on": day, "Forward P/E": float(pe),
-                     "Peer group": group, "Peer count": len(peers), "Peer group size": group_size})
-        if len(peers) >= MIN_PEERS:
-            middle = median(peers.values())
-            difference = (pe / middle - 1) * 100
-            label = ("Below peer median" if difference <= -20 else
-                     "Above peer median" if difference >= 20 else "Near peer median")
-            item.update({"Peer group": group, "Peer count": len(peers), "Peer median P/E": float(middle),
-                         "Vs peer median (%)": float(difference), "Valuation": label})
-        result.append(item)
+        t, f = trailing[company.symbol], forward[company.symbol]
+        result.append({
+            "Symbol": company.symbol, "Company": company.name, "Sector": company.sector,
+            "Industry": company.industry, "Trailing observed on": t["day"],
+            "Trailing P/E": t["pe"], "Trailing peer group": t["group"],
+            "Trailing peer count": t["count"], "Trailing group size": t["size"],
+            "Peer trailing P/E": t["median"], "Trailing vs peer (%)": t["difference"],
+            "Valuation": t["label"], "Forward observed on": f["day"], "Forward P/E": f["pe"],
+            "Forward peer group": f["group"], "Forward peer count": f["count"],
+            "Forward group size": f["size"], "Peer forward P/E": f["median"],
+            "Forward vs peer (%)": f["difference"],
+        })
     return result

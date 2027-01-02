@@ -84,15 +84,18 @@ python -m us_invest.valuation_collect --batch 1-50 --preview
 python -m us_invest.valuation_collect --batch 1-50
 ```
 
-Open **Financial health → Valuation** in Streamlit. The view uses forward
-P/E from Yahoo Finance via yfinance, an unofficial source. It compares
-passing stocks with available industry peers, falling back to sector peers.
-At least five distinct issuers and observations within 14 days are required.
-The peer count and full group size show how much of the group was collected.
+Open **Financial health → Valuation** in Streamlit. The view uses trailing
+and forward P/E from Yahoo Finance via yfinance, an unofficial source.
+Trailing P/E drives the valuation label. Forward P/E is a supporting check.
+Each metric compares passing stocks with available industry peers, falling
+back to sector peers. At least five distinct issuers and observations within
+14 days are required. Peer counts and full group sizes show coverage.
 The 20% bands are screening heuristics. A lower multiple can reflect risk or
 weak expected growth. Estimates can change or be wrong.
 
-Only the latest P/E observation per symbol is stored. Missing or stale data is Unknown.
-If Yahoo temporarily omits P/E, the previous value keeps its original date
-and becomes stale after 14 days.
-Nonpositive P/E is Not meaningful. The view never writes data or places orders.
+Only the latest observation per metric and symbol is stored. If Yahoo
+temporarily omits a multiple, its previous value keeps its original date and
+becomes stale after 14 days. Nonpositive multiples are Not meaningful.
+The next collection run adds the trailing P/E columns to the existing table.
+Rerun the desired batches to populate them. The view never writes data or
+places orders.

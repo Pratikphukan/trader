@@ -39,7 +39,8 @@ def _show_valuation(database_url: str) -> None:
     except (FinancialError, store.StoreError) as exc:
         st.error(str(exc))
         return
-    st.caption("Forward P/E from Yahoo Finance snapshots. Comparisons use fresh positive P/E "
+    st.caption("Trailing P/E drives the valuation label. Forward P/E is a supporting comparison. "
+               "Both come from Yahoo Finance snapshots. Comparisons use fresh positive P/E "
                "within 14 days, with at least five issuers per peer group. This is a relative "
                "screen, not a buy or sell signal.")
     if not results:
@@ -50,8 +51,8 @@ def _show_valuation(database_url: str) -> None:
         ["Below peer median", "Near peer median", "Above peer median"]
     )).sum()))
     st.caption("Industry peers are preferred, with sector fallback. The median includes "
-               "all available issuers in the snapshot. Peer count is the number with fresh "
-               "positive P/E, out of the full peer group size.")
+               "all available issuers in the snapshot. Each P/E has its own peer group and "
+               "fresh positive count, out of the full group size.")
     labels = st.multiselect("Valuation", ["Below peer median", "Near peer median", "Above peer median",
                                          "Not meaningful", "Unknown"], key="valuation_labels")
     sectors = st.multiselect("Sector", sorted(frame["Sector"].unique()), key="valuation_sectors")
@@ -60,7 +61,7 @@ def _show_valuation(database_url: str) -> None:
     if sectors:
         frame = frame[frame["Sector"].isin(sectors)]
     st.dataframe(frame, hide_index=True)
-    st.caption("Below/above means at least 20% below/above the peer median. "
+    st.caption("Below/above means trailing P/E is at least 20% below/above its peer median. "
                "Forward earnings estimates can be wrong. Unknown includes missing or stale data.")
 
 
